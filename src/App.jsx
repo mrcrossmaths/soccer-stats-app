@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { getRedirectResult, onAuthStateChanged, signOut } from "firebase/auth";
 import { doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
-import { auth, db } from "./lib/firebase";
+import { auth, clearOfflineFirestoreCache, db } from "./lib/firebase";
 import {
+  clearAllLocalMatchDrafts,
   isDemoMode,
   redeemInvite,
   subscribeCustomFormations,
@@ -30,8 +31,19 @@ import LivePitchTracker from "./components/LivePitchTracker";
 import MatchBoxScore from "./components/MatchBoxScore";
 import LeagueAdminPanel from "./components/LeagueAdminPanel";
 import HelpFeedbackModal from "./components/HelpFeedbackModal";
+import PrivacyPolicyPage from "./components/PrivacyPolicyPage";
 
 const DEMO_SESSION_KEY = "district_soccer_demo_user_v1";
+
+function parsePrivacyRoute() {
+  if (typeof window === "undefined") return false;
+  const pathname = window.location.pathname || "/";
+  if (pathname === "/privacy" || pathname.startsWith("/privacy/")) {
+    return true;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.has("privacy");
+}
 
 export default function App() {
   // Auth & Profile State
@@ -78,10 +90,38 @@ export default function App() {
   const [staffDivision, setStaffDivision] = useState("boys");
 
   // Modals & Mobile Drawer
+  const [privacyView, setPrivacyView] = useState(() => parsePrivacyRoute());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [liveMatchUnfinished, setLiveMatchUnfinished] = useState(false);
   const [pendingLeaveAction, setPendingLeaveAction] = useState(null);
+
+  // Sync /privacy route with browser back/forward navigation
+  useEffect(() => {
+    const onPopState = () => setPrivacyView(parsePrivacyRoute());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  function openPrivacyPage() {
+    setPrivacyView(true);
+    setMobileMenuOpen(false);
+    try {
+      window.history.pushState({}, "", "/privacy");
+    } catch {
+      // ignore
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function exitPrivacyPage() {
+    setPrivacyView(false);
+    try {
+      window.history.pushState({}, "", "/");
+    } catch {
+      // ignore
+    }
+  }
 
   // Strip ?invite from URL after reading
   useEffect(() => {
@@ -305,13 +345,25 @@ export default function App() {
     setLiveMatchUnfinished(false);
     setUserProfile(null);
     setPublicTab("standings");
+    clearAllLocalMatchDrafts();
     try {
       sessionStorage.removeItem(DEMO_SESSION_KEY);
     } catch {
       // ignore
     }
     if (!isDemoMode && auth) {
-      await signOut(auth);
+      try {
+        await signOut(auth);
+      } catch {
+        // ignore
+      }
+      await clearOfflineFirestoreCache();
+      try {
+        sessionStorage.clear();
+      } catch {
+        // ignore
+      }
+      window.location.replace("/");
     }
   }
 
@@ -345,6 +397,16 @@ export default function App() {
     if (isAdmin && match.homeSchoolId) {
       setSelectedSchoolId(match.homeSchoolId);
     }
+  }
+
+  if (privacyView) {
+    return (
+      <PrivacyPolicyPage
+        isSignedIn={isSignedIn}
+        leagueName={league?.leagueName || "District Soccer Stats"}
+        onExitPrivacy={exitPrivacyPage}
+      />
+    );
   }
 
   if (authLoading) {
@@ -580,6 +642,7 @@ export default function App() {
           <MatchBoxScore
             match={activeBoxScoreMatch}
             schools={schools}
+            players={isSignedIn ? players : []}
             defaultSchoolId={isSignedIn ? effectiveSchoolId : selectedPublicTeamId}
             publicOnly={!isSignedIn}
             isAdmin={isAdmin}
@@ -649,6 +712,7 @@ export default function App() {
                 onDemoSignIn={handleDemoOrCodeSignIn}
                 onManagerCodeSignIn={handleDemoOrCodeSignIn}
                 onClearInvite={() => setInitialInviteCode("")}
+                onOpenPrivacy={openPrivacyPage}
               />
             )}
           </>
@@ -740,10 +804,46 @@ export default function App() {
         )}
       </main>
 
+      {/* Public & Signed-In Footer with Student Data & Privacy Policy Link */}
+      {!(isSignedIn && activeLiveMatch) && (
+        <footer className="no-print border-t border-slate-200 bg-white py-3.5 px-4 text-center text-[11px] text-slate-500">
+          <span>
+            {league?.leagueName || "District Soccer Stats"} • K–12 Privacy Protected (Public views show First Name &amp; Last Initial only)
+          </span>
+          {" • "}
+          <button
+            type="button"
+            onClick={openPrivacyPage}
+            className="font-bold text-emerald-800 hover:underline"
+          >
+            Student Data &amp; Privacy Policy
+          </button>
+        </footer>
+      )}
+
+      {/* Desktop Floating Help & Features Button (hidden on live pitch & mobile so it never overlaps controls) */}
+      {isSignedIn && !activeLiveMatch && (
+        <button
+          type="button"
+          onClick={() => setShowHelpModal(true)}
+          className="no-print hidden lg:inline-flex fixed bottom-4 left-4 z-40 items-center gap-1.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 text-xs font-extrabold shadow-lg border border-white/15 transition"
+        >
+          <span>❓</span>
+          <span>Help &amp; Features</span>
+        </button>
+      )}
+
       {/* Help & Feedback Modal */}
       {showHelpModal && (
         <HelpFeedbackModal
           userProfile={userProfile}
+          schoolName={activeSchool?.name || userProfile?.schoolName || ""}
+          currentTab={activeLiveMatch ? "livePitch" : activeBoxScoreMatch ? "boxScore" : staffTab}
+          isAdmin={isAdmin}
+          onOpenPrivacy={() => {
+            setShowHelpModal(false);
+            openPrivacyPage();
+          }}
           onClose={() => setShowHelpModal(false)}
         />
       )}

@@ -9,6 +9,14 @@
       "destination": "https://menifee-soccer-app.firebaseapp.com/__/auth/:path*"
     },
     {
+      "source": "/privacy",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/privacy/:path*",
+      "destination": "/index.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

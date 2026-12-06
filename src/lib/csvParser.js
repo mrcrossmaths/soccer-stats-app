@@ -1,5 +1,26 @@
 // Parses CSV, TSV, or Excel/Sheets copy-paste into soccer roster rows.
 // Supports headers: Jersey / #, First Name, Last Name, Player Name ("Last, First" or "First Last"), Grade, Position.
+// K-12 Privacy: Any Student ID / Stu Id / SSID / DOB / Email / Phone / Address columns are explicitly discarded.
+
+function isSensitiveIgnoredHeader(headerLower) {
+  const h = String(headerLower || "").trim().toLowerCase();
+  return [
+    "stu id",
+    "stuid",
+    "student id",
+    "student_id",
+    "studentid",
+    "ssid",
+    "local id",
+    "id number",
+    "id num",
+    "dob",
+    "birth",
+    "email",
+    "phone",
+    "address",
+  ].some((kw) => h.includes(kw));
+}
 
 function splitLine(line, delimiter) {
   const result = [];
@@ -91,6 +112,7 @@ export function parseRosterText(rawText) {
 
   if (hasHeader) {
     firstCols.forEach((h, i) => {
+      if (isSensitiveIgnoredHeader(h)) return;
       if (idxJersey === -1 && (h === "#" || h.includes("jersey") || h.includes("num"))) idxJersey = i;
       else if (idxFirst === -1 && h.includes("first")) idxFirst = i;
       else if (idxLast === -1 && h.includes("last")) idxLast = i;

@@ -19,6 +19,7 @@ import {
 export default function MatchBoxScore({
   match,
   schools = [],
+  players = [],
   defaultSchoolId = "",
   publicOnly = true,
   isAdmin = false,
@@ -33,6 +34,14 @@ export default function MatchBoxScore({
     });
     return m;
   }, [schools]);
+
+  const playersById = useMemo(() => {
+    const m = {};
+    players.forEach((p) => {
+      if (p?.id) m[p.id] = p;
+    });
+    return m;
+  }, [players]);
 
   // Always offer both Home & Away team tabs so viewers can toggle between both teams!
   const teamTabs = useMemo(() => {
@@ -96,10 +105,19 @@ export default function MatchBoxScore({
 
   const playerRows = useMemo(() => {
     if (!sheet?.playerStats) return [];
-    return Object.values(sheet.playerStats).sort(
-      (a, b) => Number(a.jerseyNumber || 999) - Number(b.jerseyNumber || 999)
-    );
-  }, [sheet]);
+    return Object.values(sheet.playerStats)
+      .map((ps) => {
+        const rosterPlayer = !effectivePublicOnly ? playersById[ps.playerId] : null;
+        if (!rosterPlayer) return ps;
+        return {
+          ...ps,
+          firstName: rosterPlayer.firstName || ps.firstName,
+          lastName: rosterPlayer.lastName || ps.lastName,
+          grade: String(rosterPlayer.grade || ps.grade || ""),
+        };
+      })
+      .sort((a, b) => Number(a.jerseyNumber || 999) - Number(b.jerseyNumber || 999));
+  }, [sheet, effectivePublicOnly, playersById]);
 
   const gkRows = useMemo(() => {
     return playerRows.filter(
@@ -151,7 +169,8 @@ export default function MatchBoxScore({
       match,
       selectedSchoolId,
       schoolObj?.name || selectedTab?.name || "Team",
-      effectivePublicOnly
+      effectivePublicOnly,
+      effectivePublicOnly ? {} : playersById
     );
     if (!csv) return;
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -711,11 +730,18 @@ export default function MatchBoxScore({
                 )}
                 {(sheet.events || []).map((ev) => {
                   const ps = ev.playerId ? sheet.playerStats?.[ev.playerId] : null;
+                  const rosterPlayer = !effectivePublicOnly && ev.playerId ? playersById[ev.playerId] : null;
                   const safeLabel =
                     effectivePublicOnly && ps
                       ? `#${ps.jerseyNumber} ${formatPlayerName(ps.firstName, ps.lastName, true)}`
                       : effectivePublicOnly && ev.type === "sub"
                       ? "Team Substitution"
+                      : !effectivePublicOnly && rosterPlayer
+                      ? `#${rosterPlayer.jerseyNumber || ps?.jerseyNumber || ""} ${formatPlayerName(
+                          rosterPlayer.firstName,
+                          rosterPlayer.lastName,
+                          false
+                        )}`
                       : ev.playerLabel;
                   return (
                     <div

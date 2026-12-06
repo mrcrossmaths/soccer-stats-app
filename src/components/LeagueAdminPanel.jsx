@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { TEAM_COLOR_PALETTE, formatDivisionLabel } from "../lib/constants";
 import {
+  adminScrubPublicMatchPii,
   createInvite,
   deleteFeedbackItem,
   deleteInvite,
@@ -55,6 +56,8 @@ export default function LeagueAdminPanel({
   const [gmailDraftUrl, setGmailDraftUrl] = useState("");
   const [checkingCode, setCheckingCode] = useState("");
   const [sendingCode, setSendingCode] = useState("");
+  const [scrubbingPii, setScrubbingPii] = useState(false);
+  const [feedbackFilter, setFeedbackFilter] = useState("open"); // "open" | "all" | "resolved"
 
   useEffect(() => {
     if (league) {
@@ -220,6 +223,24 @@ export default function LeagueAdminPanel({
     }
   }
 
+  async function handleScrubPublicMatchPii() {
+    setScrubbingPii(true);
+    try {
+      const { matchesUpdated, playersScrubbed } = await adminScrubPublicMatchPii();
+      if (matchesUpdated === 0) {
+        flash("Privacy check complete — all public match documents are already clean (First Name + Last Initial only, zero grade levels).");
+      } else {
+        flash(
+          `Scrubbed ${playersScrubbed} player stat entries across ${matchesUpdated} match${matchesUpdated === 1 ? "" : "es"} — full last names and grades removed from public matches.`
+        );
+      }
+    } catch (err) {
+      flash(`Could not scrub public match PII: ${err?.message || "Unknown error"}`);
+    } finally {
+      setScrubbingPii(false);
+    }
+  }
+
   async function handleToggleUserDivision(userObj, div) {
     const current = Array.isArray(userObj.divisions) && userObj.divisions.length ? userObj.divisions : ["boys"];
     const next = current.includes(div)
@@ -233,22 +254,42 @@ export default function LeagueAdminPanel({
 
   const takenColors = new Set(schools.map((s) => (s.primaryColor || "").toUpperCase()));
   const openFeedbackCount = feedback.filter((f) => f.status !== "resolved").length;
+  const filteredFeedback = feedback.filter((item) => {
+    if (feedbackFilter === "open") return item.status !== "resolved";
+    if (feedbackFilter === "resolved") return item.status === "resolved";
+    return true;
+  });
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 space-y-6">
       <div className="rounded-2xl bg-slate-900 text-white p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-            District League Administration
+            Single Super Admin Console
           </p>
           <h2 className="text-xl font-extrabold">{league?.leagueName || "District Soccer League"}</h2>
         </div>
-        <div className="flex flex-wrap gap-3 text-xs font-bold">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs font-bold">
           <span className="rounded-xl bg-white/10 px-3 py-1.5">{schools.length} Schools</span>
           <span className="rounded-xl bg-white/10 px-3 py-1.5">{users.length} Staff Accounts</span>
-          <span className="rounded-xl bg-amber-500/20 text-amber-200 px-3 py-1.5">
+          <span
+            className={`rounded-xl px-3 py-1.5 ${
+              openFeedbackCount > 0
+                ? "bg-amber-400 text-slate-950 ring-2 ring-amber-300/60"
+                : "bg-white/10 text-slate-200"
+            }`}
+          >
             {openFeedbackCount} Open Feedback
           </span>
+          <button
+            type="button"
+            disabled={scrubbingPii}
+            onClick={handleScrubPublicMatchPii}
+            className="rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 px-3 py-1.5 transition disabled:opacity-50"
+            title="Strip any legacy full last names or grade levels from publicly readable matches"
+          >
+            {scrubbingPii ? "Scrubbing..." : "🧹 Scrub Public Match PII"}
+          </button>
         </div>
       </div>
 
@@ -455,7 +496,12 @@ export default function LeagueAdminPanel({
 
       {/* 3. Coaches, Managers & Invites */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-5">
-        <h3 className="text-base font-extrabold text-slate-900">👥 Coaches, Managers &amp; Invites</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-extrabold text-slate-900">👥 Coaches, Managers &amp; Invites</h3>
+          <span className="text-[11px] font-semibold text-slate-500">
+            Single Super Admin mode: Coach &amp; Manager invites only
+          </span>
+        </div>
 
         <form
           onSubmit={handleCreateAdminInvite}
@@ -480,7 +526,6 @@ export default function LeagueAdminPanel({
             >
               <option value="coach">Coach</option>
               <option value="manager">Manager</option>
-              <option value="admin">League Admin</option>
             </select>
           </div>
           {inviteRole !== "admin" && (
@@ -751,49 +796,116 @@ export default function LeagueAdminPanel({
       </div>
 
       {/* 4. Feedback Inbox */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
-        <h3 className="text-base font-extrabold text-slate-900">
-          📥 Coach &amp; Manager Feedback Inbox ({openFeedbackCount} Open)
-        </h3>
-        {feedback.length === 0 ? (
-          <p className="text-xs text-slate-400">No feedback or bug reports submitted yet.</p>
+      <div
+        className={`rounded-2xl border p-5 shadow-xs space-y-3 ${
+          openFeedbackCount > 0
+            ? "border-amber-300 bg-amber-50/40"
+            : "border-slate-200 bg-white"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-base font-extrabold text-slate-900">
+              📥 Coach &amp; Manager Feedback Inbox
+            </h3>
+            {openFeedbackCount > 0 && (
+              <span className="rounded-full bg-amber-400 text-slate-950 px-2.5 py-0.5 text-[11px] font-black">
+                {openFeedbackCount} Open
+              </span>
+            )}
+          </div>
+          <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
+            {[
+              { id: "open", label: `Open (${openFeedbackCount})` },
+              { id: "resolved", label: `Resolved (${feedback.length - openFeedbackCount})` },
+              { id: "all", label: `All (${feedback.length})` },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFeedbackFilter(tab.id)}
+                className={`px-2.5 py-1 rounded-lg transition ${
+                  feedbackFilter === tab.id
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {filteredFeedback.length === 0 ? (
+          <p className="text-xs text-slate-500 py-3">
+            {feedback.length === 0
+              ? "No feedback or bug reports submitted yet."
+              : `No ${feedbackFilter} feedback items.`}
+          </p>
         ) : (
           <div className="space-y-2">
-            {feedback.map((item) => (
-              <div
-                key={item.id}
-                className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 font-bold uppercase text-[10px]">
-                      {item.category}
-                    </span>
-                    <span className="font-bold text-slate-900">{item.subject || "Feedback"}</span>
-                    <span className="text-slate-500">by {item.userName || "User"}</span>
+            {filteredFeedback.map((item) => {
+              const catCls =
+                item.category === "bug"
+                  ? "bg-rose-100 text-rose-800"
+                  : item.category === "feature"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : item.category === "help"
+                  ? "bg-amber-100 text-amber-900"
+                  : "bg-sky-100 text-sky-800";
+              return (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`rounded-full px-2 py-0.5 font-bold uppercase text-[10px] ${catCls}`}>
+                        {item.category}
+                      </span>
+                      <span className="font-extrabold text-slate-900">
+                        {item.subject || "Feedback"}
+                      </span>
+                      <span className="text-slate-500">
+                        by <strong>{item.userName || "User"}</strong>
+                        {item.userRole ? ` (${item.userRole})` : ""}
+                        {item.schoolName ? ` · ${item.schoolName}` : ""}
+                        {item.currentTab ? ` · Screen: ${item.currentTab}` : ""}
+                      </span>
+                    </div>
+                    <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">
+                      {item.message}
+                    </p>
+                    {item.createdAt && (
+                      <div className="text-[11px] text-slate-400">
+                        Submitted {formatEmailLogTimestamp(item.createdAt)}
+                        {item.status === "resolved" && item.resolvedAt
+                          ? ` · Resolved ${formatEmailLogTimestamp(item.resolvedAt)}`
+                          : ""}
+                      </div>
+                    )}
                   </div>
-                  <p className="text-slate-600 mt-1">{item.message}</p>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateFeedbackStatus(item.id, item.status === "resolved" ? "open" : "resolved")
+                      }
+                      className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      {item.status === "resolved" ? "Reopen" : "✓ Mark Resolved"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteFeedbackItem(item.id)}
+                      className="text-red-600 font-semibold hover:underline"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateFeedbackStatus(item.id, item.status === "resolved" ? "open" : "resolved")
-                    }
-                    className="rounded-lg border border-slate-300 px-2.5 py-1 font-bold text-slate-700 hover:bg-slate-50"
-                  >
-                    {item.status === "resolved" ? "Reopen" : "Mark Resolved"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteFeedbackItem(item.id)}
-                    className="text-red-600 font-semibold hover:underline"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -5,6 +5,8 @@ import {
   getFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  terminate,
+  clearIndexedDbPersistence,
 } from "firebase/firestore";
 
 const apiKey = import.meta.env.VITE_FIREBASE_API_KEY || "";
@@ -80,6 +82,57 @@ export function buildGoogleProvider(loginHint = "") {
   if (loginHint) params.login_hint = loginHint;
   provider.setCustomParameters(params);
   return provider;
+}
+
+/**
+ * Clears locally cached Firestore IndexedDB data on Sign Out.
+ * Protects private school rosters on shared sideline iPads / Chromebooks.
+ */
+export async function clearOfflineFirestoreCache() {
+  if (db) {
+    try {
+      await terminate(db);
+    } catch {
+      // ignore if already terminated
+    }
+    try {
+      await clearIndexedDbPersistence(db);
+    } catch {
+      // ignore if another tab holds an open lock
+    }
+  }
+  try {
+    if (
+      typeof window !== "undefined" &&
+      window.indexedDB &&
+      typeof window.indexedDB.databases === "function"
+    ) {
+      const dbs = await window.indexedDB.databases();
+      await Promise.all(
+        (dbs || [])
+          .filter((entry) =>
+            String(entry?.name || "")
+              .toLowerCase()
+              .includes("firestore")
+          )
+          .map(
+            (entry) =>
+              new Promise((resolve) => {
+                try {
+                  const req = window.indexedDB.deleteDatabase(entry.name);
+                  req.onsuccess = () => resolve();
+                  req.onerror = () => resolve();
+                  req.onblocked = () => resolve();
+                } catch {
+                  resolve();
+                }
+              })
+          )
+      );
+    }
+  } catch {
+    // ignore browser IndexedDB enumeration restrictions
+  }
 }
 
 export { app, auth, db, secondaryAuth };

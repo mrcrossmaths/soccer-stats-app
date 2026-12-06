@@ -56,6 +56,7 @@ export default function LoginView({
   onDemoSignIn,
   onManagerCodeSignIn,
   onClearInvite,
+  onOpenPrivacy,
 }) {
   const [mode, setMode] = useState(initialInviteCode ? "invite" : "signin");
   const [inviteCode, setInviteCode] = useState(initialInviteCode.trim().toUpperCase());
@@ -576,6 +577,18 @@ export default function LoginView({
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {onOpenPrivacy && (
+            <div className="pt-4 border-t border-slate-100 text-center">
+              <button
+                type="button"
+                onClick={onOpenPrivacy}
+                className="text-xs font-semibold text-emerald-800 hover:underline"
+              >
+                🔒 Student Data &amp; Privacy Policy
+              </button>
             </div>
           )}
         </div>

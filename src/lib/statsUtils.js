@@ -470,6 +470,7 @@ export function computeTeamSeasonStats({
  */
 export function computeRecords({
   schools = [],
+  players = [],
   matches = [],
   division = "boys",
   season = "",
@@ -482,6 +483,13 @@ export function computeRecords({
   schools.forEach((s) => {
     schoolsById[s.id] = s;
   });
+
+  const playersById = {};
+  if (!publicOnly) {
+    players.forEach((p) => {
+      if (p?.id) playersById[p.id] = p;
+    });
+  }
 
   const filteredMatches = matches.filter((m) => {
     if (m.division !== division) return false;
@@ -511,10 +519,15 @@ export function computeRecords({
 
       Object.values(sheet.playerStats || {}).forEach((ps) => {
         if (!ps?.playerId) return;
-        const playerGrade = String(ps.grade || "");
-        if (gradeFilter !== "ALL" && playerGrade !== String(gradeFilter)) return;
+        const rosterPlayer = !publicOnly ? playersById[ps.playerId] : null;
+        const firstName = rosterPlayer?.firstName || ps.firstName || "";
+        const lastName = rosterPlayer?.lastName || ps.lastName || "";
+        const playerGrade = publicOnly
+          ? ""
+          : String(rosterPlayer?.grade || ps.grade || "");
+        if (!publicOnly && gradeFilter !== "ALL" && playerGrade !== String(gradeFilter)) return;
 
-        const displayName = formatPlayerName(ps.firstName, ps.lastName, publicOnly);
+        const displayName = formatPlayerName(firstName, lastName, publicOnly);
         const gkMin =
           (Number(ps.gkSeconds) || 0) > 0 ? secondsToMinutes(ps.gkSeconds, true) : 0;
 
@@ -637,7 +650,13 @@ export function computeRecords({
   };
 }
 
-export function exportBoxScoreCsv(match, schoolId, schoolName, publicOnly = false) {
+export function exportBoxScoreCsv(
+  match,
+  schoolId,
+  schoolName,
+  publicOnly = false,
+  playersById = {}
+) {
   const sheet = match?.teamSheets?.[schoolId];
   if (!sheet) return "";
   const side = getSchoolSideInMatch(match, schoolId);
@@ -674,7 +693,16 @@ export function exportBoxScoreCsv(match, schoolId, schoolName, publicOnly = fals
   const rows = Object.values(sheet.playerStats || {}).sort(
     (a, b) => Number(a.jerseyNumber || 999) - Number(b.jerseyNumber || 999)
   );
-  rows.forEach((p) => {
+  rows.forEach((rawP) => {
+    const rosterPlayer = !publicOnly ? playersById[rawP.playerId] : null;
+    const p = rosterPlayer
+      ? {
+          ...rawP,
+          firstName: rosterPlayer.firstName || rawP.firstName,
+          lastName: rosterPlayer.lastName || rawP.lastName,
+          grade: String(rosterPlayer.grade || rawP.grade || ""),
+        }
+      : rawP;
     const mins = secondsToMinutes((p.fieldSeconds || 0) + (p.gkSeconds || 0), p.played);
     const fieldRow = publicOnly
       ? [
@@ -715,7 +743,16 @@ export function exportBoxScoreCsv(match, schoolId, schoolName, publicOnly = fals
   );
   rows
     .filter((p) => (p.gkSeconds || 0) > 0 || (p.saves || 0) > 0 || (p.goalsAllowed || 0) > 0)
-    .forEach((k) => {
+    .forEach((rawK) => {
+      const rosterPlayer = !publicOnly ? playersById[rawK.playerId] : null;
+      const k = rosterPlayer
+        ? {
+            ...rawK,
+            firstName: rosterPlayer.firstName || rawK.firstName,
+            lastName: rosterPlayer.lastName || rawK.lastName,
+            grade: String(rosterPlayer.grade || rawK.grade || ""),
+          }
+        : rawK;
       const gkMin = secondsToMinutes(k.gkSeconds, true);
       const gkRow = publicOnly
         ? [

@@ -39,7 +39,7 @@ rules_version = '2';
 // Fields:
 //   - name: string (required, 1..120 chars)
 //   - email: string (required on create; "" for access-code sessions, valid email <= 254 chars otherwise, immutable)
-//   - role: string (required, enum: "admin" | "coach" | "manager")
+//   - role: string (required, enum: "admin" | "coach" | "manager"; ONLY verified Super Admin ddprophoto@gmail.com may hold "admin")
 //   - schoolId: string (optional, 0..128 chars; "" for admin)
 //   - schoolName: string (optional, 0..150 chars; "" for admin)
 //   - divisions: list<string> (required, 1..2 unique items from ["boys", "girls"])
@@ -56,8 +56,8 @@ rules_version = '2';
 // Fields:
 //   - code: string (required, must equal document ID, 4..32 chars, immutable)
 //   - email: string (required, "" or valid email <= 254 chars, immutable)
-//   - role: string (required, enum: "admin" | "coach" | "manager", immutable)
-//   - schoolId: string (required, 0..128 chars; "" for admin, >=1 char for coach/manager, immutable)
+//   - role: string (required, enum: "coach" | "manager" ONLY — no "admin" invites allowed, immutable)
+//   - schoolId: string (required, 1..128 chars, immutable)
 //   - schoolName: string (required, 0..150 chars, immutable)
 //   - divisions: list<string> (required, 1..2 unique items from ["boys", "girls"], immutable)
 //   - used: bool (required, false on create, transitions false -> true on redemption)
@@ -84,7 +84,7 @@ rules_version = '2';
 //
 // Collection: players/{playerId}
 // Document ID: Auto-generated Firestore ID
-// Fields (Private team rosters — NOT publicly readable):
+// Fields (Private team rosters — NOT publicly readable; ZERO studentId/dob/email/phone/address):
 //   - schoolId: string (required, 1..128 chars, immutable)
 //   - division: string (required, enum: "boys" | "girls")
 //   - season: string (required, 0..20 chars)
@@ -92,7 +92,7 @@ rules_version = '2';
 //   - firstName: string (required, 0..80 chars; firstName or lastName must be non-empty)
 //   - lastName: string (required, 0..80 chars; firstName or lastName must be non-empty)
 //   - grade: string (required, 0..10 chars)
-//   - primaryPosition: string (required, enum: "GK" | "DEF" | "MID" | "FWD")
+//   - primaryPosition: string (required, enum: "" | "GK" | "DEF" | "MID" | "FWD")
 //   - active: bool (optional)
 //   - createdAt: string (ISO 8601) | timestamp (optional, immutable once set)
 //   - updatedAt: string (ISO 8601) | timestamp (optional)
@@ -138,9 +138,9 @@ rules_version = '2';
 //         - lineup: map (<= 15 entries, slotId -> playerId)
 //         - startingLineup: map (<= 15 entries, 1st-half starting lineup snapshot)
 //         - absentPlayerIds: list (<= 60 entries, player IDs marked absent for the match)
-//         - playerStats: map (<= 60 entries, playerId -> stat map)
+//         - playerStats: map (<= 60 entries, playerId -> sanitized stat map: initial-only lastName <= 2 chars, grade: "", zero studentId)
 //         - setPieces: map ({ our, opp } set piece counters)
-//         - events: list (<= 250 match events)
+//         - events: list (<= 250 sanitized match events)
 //         - clockState: map ({ period, periodElapsedSec })
 //         - updatedAt: string (ISO 8601) | timestamp
 //   - createdBy: string (optional, 0..128 chars, immutable once set)
@@ -150,13 +150,15 @@ rules_version = '2';
 // Collection: feedback/{feedbackId}
 // Document ID: Auto-generated Firestore ID
 // Fields:
-//   - category: string (required, enum: "question" | "help" | "bug" | "suggestion", immutable)
+//   - category: string (required, enum: "feature" | "bug" | "question" | "help" | "suggestion", immutable)
 //   - subject: string (optional, 0..200 chars, immutable)
 //   - message: string (required, 1..5000 chars, immutable)
 //   - userId: string | null (required == auth.uid on create, immutable)
 //   - userName: string (optional, 0..120 chars, immutable)
 //   - userRole: string (optional, enum: "admin" | "coach" | "manager" | "public", immutable)
 //   - schoolId: string (optional, 0..128 chars, immutable)
+//   - schoolName: string (optional, 0..160 chars, immutable)
+//   - currentTab: string (optional, 0..80 chars, immutable)
 //   - status: string (required, enum: "open" | "resolved"; "open" on create)
 //   - createdAt: string (ISO 8601) | timestamp (required, immutable)
 //   - resolvedAt: string (ISO 8601) | timestamp | null (optional)
@@ -192,9 +194,14 @@ service cloud.firestore {
         request.auth.token.email_verified == true;
     }
 
+    function isSuperAdminTargetEmail(email) {
+      return email is string &&
+        email.lower() == "ddprophoto@gmail.com";
+    }
+
     function isSuperAdminEmail() {
       return isEmailVerified() &&
-        authEmail() in ["ddprophoto@gmail.com"];
+        isSuperAdminTargetEmail(authEmail());
     }
 
     function userDocPath(uid) {
@@ -213,8 +220,10 @@ service cloud.firestore {
       return get(userDocPath(request.auth.uid)).data;
     }
 
+    // Single Super Admin enforcement: ONLY verified ddprophoto@gmail.com with an active admin doc
     function isActiveAdmin() {
-      return userDocExists() &&
+      return isSuperAdminEmail() &&
+        userDocExists() &&
         userData().get("active", true) == true &&
         userData().get("role", "") is string &&
         userData().get("role", "").lower() == "admin";
@@ -572,6 +581,7 @@ service cloud.firestore {
         data.name.size() <= 120 &&
         data.role is string &&
         data.role in ["admin", "coach", "manager"] &&
+        (data.role != "admin" || (("email" in data) && isSuperAdminTargetEmail(data.email))) &&
         (!("email" in data) ||
           (isCodeSession ? data.email == "" : isValidEmail(data.email))) &&
         isValidOptionalString(data, "schoolId", 0, 128) &&
@@ -609,7 +619,7 @@ service cloud.firestore {
       return inv.used == false &&
         (invEmail == "" || invEmail.lower() == authEmail()) &&
         userDoc.role == inv.role &&
-        userDoc.role in ["admin", "coach", "manager"] &&
+        userDoc.role in ["coach", "manager"] &&
         userDoc.active == true &&
         ("email" in userDoc) &&
         userDoc.email.lower() == authEmail() &&
@@ -697,10 +707,10 @@ service cloud.firestore {
         data.email.size() <= 254 &&
         (data.email == "" || isValidEmail(data.email)) &&
         data.role is string &&
-        data.role in ["admin", "coach", "manager"] &&
+        data.role in ["coach", "manager"] &&
         data.schoolId is string &&
+        data.schoolId.size() >= 1 &&
         data.schoolId.size() <= 128 &&
-        (data.role == "admin" ? data.schoolId == "" : data.schoolId.size() >= 1) &&
         data.schoolName is string &&
         data.schoolName.size() <= 150 &&
         isValidDivisionsList(data.divisions) &&
@@ -773,7 +783,7 @@ service cloud.firestore {
         data.grade is string &&
         data.grade.size() <= 10 &&
         data.primaryPosition is string &&
-        data.primaryPosition in ["GK", "DEF", "MID", "FWD"] &&
+        data.primaryPosition in ["", "GK", "DEF", "MID", "FWD"] &&
         (!("active" in data) || data.active is bool) &&
         (!("createdAt" in data) || isValidTimestampOrIso(data.createdAt)) &&
         (!("updatedAt" in data) || isValidTimestampOrIso(data.updatedAt));
@@ -865,11 +875,12 @@ service cloud.firestore {
     function isValidFeedback(data) {
       return hasOnlyAllowedFields([
           "category", "subject", "message", "userId", "userName",
-          "userRole", "schoolId", "status", "createdAt", "resolvedAt"
+          "userRole", "schoolId", "schoolName", "currentTab",
+          "status", "createdAt", "resolvedAt"
         ]) &&
         hasRequiredFields(["category", "message", "status", "createdAt"]) &&
         data.category is string &&
-        data.category in ["question", "help", "bug", "suggestion"] &&
+        data.category in ["feature", "bug", "question", "help", "suggestion"] &&
         isValidOptionalString(data, "subject", 0, 200) &&
         data.message is string &&
         data.message.size() >= 1 &&
@@ -880,6 +891,8 @@ service cloud.firestore {
         (!("userRole" in data) ||
           (data.userRole is string && data.userRole in ["admin", "coach", "manager", "public"])) &&
         isValidOptionalString(data, "schoolId", 0, 128) &&
+        isValidOptionalString(data, "schoolName", 0, 160) &&
+        isValidOptionalString(data, "currentTab", 0, 80) &&
         data.status is string &&
         data.status in ["open", "resolved"] &&
         isValidTimestampOrIso(data.createdAt) &&
@@ -936,12 +949,13 @@ service cloud.firestore {
         hasRequiredFields(["name", "email", "role", "divisions", "active"]) &&
         uidUnchanged() &&
         (
-          // a) Active admin creating staff
+          // a) Single Super Admin creating coach/manager staff (never a second admin)
           (isActiveAdmin() &&
+            request.resource.data.role in ["coach", "manager"] &&
             (!("createdBy" in request.resource.data) || request.resource.data.createdBy == request.auth.uid)) ||
-          // b) Verified bootstrap Super Admin creating their own admin doc
+          // b) Verified bootstrap Super Admin (ddprophoto@gmail.com) creating their own admin doc
           isValidBootstrapSuperAdminCreate(uid) ||
-          // c) Valid single-use invite redemption
+          // c) Valid single-use coach/manager invite redemption
           isValidInviteSignup(uid) ||
           // d) Valid Sideline Manager Access Code redemption
           isValidManagerCodeSignup(uid)
@@ -956,15 +970,15 @@ service cloud.firestore {
         isImmutableOnceSet("createdAt") &&
         isImmutableOnceSet("createdBy") &&
         (
-          // Active admin management (prevent admin self-demotion or self-deactivation)
+          // Single Super Admin management: prevent self-demotion/self-deactivation and block promoting anyone else to admin
           (isActiveAdmin() &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               "active", "role", "schoolId", "schoolName", "divisions", "name", "updatedAt"
             ]) &&
-            !(isOwner(uid) && (
-              request.resource.data.role != resource.data.role ||
-              request.resource.data.get("active", true) == false
-            ))) ||
+            (isOwner(uid)
+              ? (request.resource.data.role == resource.data.role &&
+                 request.resource.data.get("active", true) == true)
+              : (request.resource.data.role in ["coach", "manager"]))) ||
           // Active staff updating only their own display name
           (isActiveStaff() &&
             isOwner(uid) &&
@@ -986,6 +1000,7 @@ service cloud.firestore {
         (isActiveCoach() && isMySchool(resource.data.schoolId));
 
       allow create: if isValidInvite(request.resource.data, code) &&
+        request.resource.data.role in ["coach", "manager"] &&
         request.resource.data.used == false &&
         !("usedByUid" in request.resource.data) &&
         !("usedByEmail" in request.resource.data) &&
@@ -994,7 +1009,6 @@ service cloud.firestore {
         (
           isActiveAdmin() ||
           (isActiveCoach() &&
-            request.resource.data.role in ["coach", "manager"] &&
             isMySchool(request.resource.data.schoolId) &&
             hasAllDivisionsAccess(request.resource.data.divisions))
         );
@@ -1188,7 +1202,8 @@ service cloud.firestore {
         isValidFeedback(request.resource.data) &&
         areImmutableFieldsUnchanged([
           "category", "subject", "message", "userId",
-          "userName", "userRole", "schoolId", "createdAt"
+          "userName", "userRole", "schoolId", "schoolName",
+          "currentTab", "createdAt"
         ]) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           "status", "resolvedAt"

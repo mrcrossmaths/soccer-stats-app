@@ -559,7 +559,10 @@ export default function TeamRosterManager({
               Paste rows from Google Sheets, Excel, or CSV. Example:{" "}
               <code className="bg-white px-1.5 py-0.5 rounded border border-slate-200">
                 #, First Name, Last Name, Grade
-              </code>
+              </code>{" "}
+              <span className="text-emerald-800 font-semibold">
+                (Any Student ID / email / DOB column is automatically discarded for student privacy.)
+              </span>
             </p>
             <textarea
               rows={5}
@@ -703,7 +706,7 @@ export default function TeamRosterManager({
                       )}
                     </td>
                     <td className="px-4 py-2.5 text-xs text-slate-500">
-                      {p.firstName} {p.lastName ? `${p.lastName.charAt(0).toUpperCase()}.` : ""} · Gr {p.grade || "—"}
+                      {p.firstName} {p.lastName ? `${p.lastName.charAt(0).toUpperCase()}.` : ""}
                     </td>
                     <td className="px-4 py-2.5">
                       {isEditing ? (

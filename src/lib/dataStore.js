@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   addDoc,
   updateDoc,
@@ -14,7 +15,7 @@ import {
 import { signInAnonymously } from "firebase/auth";
 import { auth, db, isFirebaseConfigured } from "./firebase";
 import { createDemoSeedData } from "./demoSeed";
-import { generateCode } from "./constants";
+import { formatPlayerName, generateCode } from "./constants";
 
 const DEMO_STORAGE_KEY = "district_soccer_stats_demo_v2";
 const OFFLINE_DRAFT_PREFIX = "district_soccer_match_draft_v2_";
@@ -145,6 +146,92 @@ export function clearLocalMatchDraft(matchId, schoolId) {
   } catch {
     // Ignore
   }
+}
+
+export function clearAllLocalMatchDrafts() {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(OFFLINE_DRAFT_PREFIX)) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Ignore
+  }
+}
+
+function toLastInitial(rawLastName) {
+  const clean = String(rawLastName || "").trim().replace(/\.+$/, "");
+  if (!clean) return "";
+  return `${clean.charAt(0).toUpperCase()}.`;
+}
+
+/**
+ * K-12 Privacy Sanitizer for publicly readable matches/{matchId}.teamSheets:
+ * - Converts full lastName -> 1-letter initial ("A.") so full student names are NEVER stored publicly.
+ * - Clears grade -> "" so grade levels live ONLY in the private players/{playerId} collection.
+ * - Strips any studentId field.
+ * - Masks event playerLabel & detail text to First Name + Last Initial only.
+ * Coaches/Managers/Super Admin hydrate full names & grades from the private players collection.
+ */
+export function sanitizeTeamSheetForPublicMatch(teamSheet) {
+  if (!teamSheet || typeof teamSheet !== "object") return teamSheet;
+
+  const rawStats = teamSheet.playerStats || {};
+  const sanitizedStats = {};
+  const safeLabelsByPlayerId = {};
+
+  Object.entries(rawStats).forEach(([pid, ps]) => {
+    if (!ps || typeof ps !== "object") return;
+    const cleanPs = { ...ps };
+    delete cleanPs.studentId;
+    cleanPs.firstName = String(ps.firstName || "").trim();
+    cleanPs.lastName = toLastInitial(ps.lastName);
+    cleanPs.grade = "";
+    sanitizedStats[pid] = cleanPs;
+
+    const maskedName = formatPlayerName(cleanPs.firstName, cleanPs.lastName, true);
+    const numPrefix = cleanPs.jerseyNumber ? `#${cleanPs.jerseyNumber} ` : "";
+    safeLabelsByPlayerId[pid] = `${numPrefix}${maskedName}`.trim();
+  });
+
+  const rawEvents = Array.isArray(teamSheet.events) ? teamSheet.events : [];
+  const sanitizedEvents = rawEvents.map((ev) => {
+    if (!ev || typeof ev !== "object") return ev;
+    let safeLabel = String(ev.playerLabel || "").trim();
+    let safeDetail = String(ev.detail || "").trim();
+
+    if (ev.playerId && safeLabelsByPlayerId[ev.playerId]) {
+      safeLabel = safeLabelsByPlayerId[ev.playerId];
+    } else if (ev.type === "sub") {
+      safeLabel = "Team Substitution";
+      safeDetail = "";
+    }
+
+    if (ev.assistPlayerId && safeLabelsByPlayerId[ev.assistPlayerId]) {
+      safeDetail = `Assist: ${safeLabelsByPlayerId[ev.assistPlayerId]}`;
+    } else if (safeDetail && /^Assist:/i.test(safeDetail)) {
+      safeDetail = "Assist recorded";
+    } else if (ev.type === "sub") {
+      safeDetail = "";
+    }
+
+    return {
+      ...ev,
+      playerLabel: safeLabel,
+      detail: safeDetail,
+    };
+  });
+
+  return {
+    ...teamSheet,
+    playerStats: sanitizedStats,
+    events: sanitizedEvents,
+  };
 }
 
 // ============================================================
@@ -591,7 +678,8 @@ export async function updateMatch(matchId, updates) {
  */
 export async function saveMatchTeamSheet(matchId, schoolId, teamSheet, matchPatch = {}) {
   const now = new Date().toISOString();
-  saveLocalMatchDraft(matchId, schoolId, { teamSheet, matchPatch });
+  const safeSheet = sanitizeTeamSheetForPublicMatch(teamSheet);
+  saveLocalMatchDraft(matchId, schoolId, { teamSheet: safeSheet, matchPatch });
 
   if (isDemoMode) {
     const store = loadDemoStore();
@@ -603,7 +691,7 @@ export async function saveMatchTeamSheet(matchId, schoolId, teamSheet, matchPatc
         ...matchPatch,
         teamSheets: {
           ...existing.teamSheets,
-          [schoolId]: { ...teamSheet, updatedAt: now },
+          [schoolId]: { ...safeSheet, updatedAt: now },
         },
         updatedAt: now,
       };
@@ -617,10 +705,82 @@ export async function saveMatchTeamSheet(matchId, schoolId, teamSheet, matchPatc
     // Dot-notation update preserves the opposing school's teamSheet if both schools track the same match!
     const updatePayload = {
       ...matchPatch,
-      [`teamSheets.${schoolId}`]: { ...teamSheet, updatedAt: now },
+      [`teamSheets.${schoolId}`]: { ...safeSheet, updatedAt: now },
       updatedAt: now,
     };
     await updateDoc(doc(db, "matches", matchId), updatePayload);
+  } finally {
+    markWriteDone();
+  }
+}
+
+/**
+ * Super Admin one-click privacy utility:
+ * Sanitizes all existing matches/{matchId}.teamSheets documents so no legacy full last names
+ * or student grade levels remain in publicly readable match documents.
+ */
+export async function adminScrubPublicMatchPii() {
+  const now = new Date().toISOString();
+  if (isDemoMode) {
+    const store = loadDemoStore();
+    let matchesUpdated = 0;
+    let playersScrubbed = 0;
+    store.matches = (store.matches || []).map((m) => {
+      if (!m.teamSheets || !Object.keys(m.teamSheets).length) return m;
+      const nextSheets = {};
+      let changed = false;
+      Object.entries(m.teamSheets).forEach(([sid, sheet]) => {
+        const before = JSON.stringify(sheet);
+        const sanitized = sanitizeTeamSheetForPublicMatch(sheet);
+        if (JSON.stringify(sanitized) !== before) {
+          changed = true;
+          playersScrubbed += Object.keys(sanitized.playerStats || {}).length;
+        }
+        nextSheets[sid] = sanitized;
+      });
+      if (changed) matchesUpdated += 1;
+      return changed ? { ...m, teamSheets: nextSheets, updatedAt: now } : m;
+    });
+    persistDemoStore();
+    return { matchesUpdated, playersScrubbed };
+  }
+
+  markWriteStart();
+  try {
+    const snap = await getDocs(collection(db, "matches"));
+    let matchesUpdated = 0;
+    let playersScrubbed = 0;
+    const batch = writeBatch(db);
+    let ops = 0;
+
+    snap.docs.forEach((docSnap) => {
+      const m = docSnap.data();
+      if (!m.teamSheets || !Object.keys(m.teamSheets).length) return;
+      const nextSheets = {};
+      let changed = false;
+      Object.entries(m.teamSheets).forEach(([sid, sheet]) => {
+        const before = JSON.stringify(sheet);
+        const sanitized = sanitizeTeamSheetForPublicMatch(sheet);
+        if (JSON.stringify(sanitized) !== before) {
+          changed = true;
+          playersScrubbed += Object.keys(sanitized.playerStats || {}).length;
+        }
+        nextSheets[sid] = sanitized;
+      });
+      if (changed) {
+        batch.update(doc(db, "matches", docSnap.id), {
+          teamSheets: nextSheets,
+          updatedAt: now,
+        });
+        matchesUpdated += 1;
+        ops += 1;
+      }
+    });
+
+    if (ops > 0) {
+      await batch.commit();
+    }
+    return { matchesUpdated, playersScrubbed };
   } finally {
     markWriteDone();
   }
@@ -980,6 +1140,8 @@ export async function submitFeedback(data) {
     userName: data.userName || "",
     userRole: data.userRole || "public",
     schoolId: data.schoolId || "",
+    schoolName: String(data.schoolName || "").trim(),
+    currentTab: String(data.currentTab || "").trim(),
     status: "open",
     createdAt: now,
   };
