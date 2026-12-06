@@ -156,10 +156,14 @@ export default async function handler(req, res) {
       });
     }
     const lookup = await fetchResendEmailDetails(resendKey, emailId);
+    const checkedAt = new Date().toISOString();
     if (!lookup.ok) {
       return res.status(lookup.statusCode || 502).json({
         ok: false,
         provider: "resend",
+        id: emailId,
+        restrictedKey: Boolean(lookup.restrictedKey),
+        checkedAt,
         error: lookup.error,
       });
     }
@@ -167,8 +171,9 @@ export default async function handler(req, res) {
       ok: true,
       provider: "resend",
       id: lookup.id,
-      status: lookup.lastEvent,
-      sentAt: lookup.createdAt,
+      status: lookup.lastEvent || "sent",
+      sentAt: lookup.createdAt || checkedAt,
+      checkedAt,
     });
   }
 
@@ -239,12 +244,28 @@ export default async function handler(req, res) {
       });
     }
 
+    // Immediately query Resend for official created_at & last_event status if key allows
+    let sentAt = attemptAt;
+    let lastEvent = "sent";
+    if (data?.id) {
+      try {
+        const details = await fetchResendEmailDetails(resendKey, data.id);
+        if (details.ok) {
+          if (details.createdAt) sentAt = details.createdAt;
+          if (details.lastEvent) lastEvent = details.lastEvent;
+        }
+      } catch {
+        // Non-fatal: email was already accepted by Resend
+      }
+    }
+
     return res.status(200).json({
       sent: true,
       provider: "resend",
       id: data?.id || "",
-      status: "sent",
-      sentAt: attemptAt,
+      status: lastEvent,
+      sentAt,
+      checkedAt: new Date().toISOString(),
     });
   }
 

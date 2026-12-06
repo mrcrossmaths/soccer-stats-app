@@ -5,6 +5,7 @@ import {
   deleteFeedbackItem,
   deleteInvite,
   deleteSchool,
+  recordInviteEmailLog,
   saveLeagueConfig,
   saveSchool,
   subscribeFeedback,
@@ -13,7 +14,13 @@ import {
   updateFeedbackStatus,
   updateUserProfile,
 } from "../lib/dataStore";
-import { buildGmailInviteDraftUrl, sendInviteEmail } from "../lib/inviteEmail";
+import {
+  buildGmailInviteDraftUrl,
+  checkResendEmailStatus,
+  formatEmailLogTimestamp,
+  getEmailStatusBadgeMeta,
+  sendInviteEmail,
+} from "../lib/inviteEmail";
 
 export default function LeagueAdminPanel({
   currentUser,
@@ -46,6 +53,8 @@ export default function LeagueAdminPanel({
 
   const [statusMsg, setStatusMsg] = useState("");
   const [gmailDraftUrl, setGmailDraftUrl] = useState("");
+  const [checkingCode, setCheckingCode] = useState("");
+  const [sendingCode, setSendingCode] = useState("");
 
   useEffect(() => {
     if (league) {
@@ -130,27 +139,85 @@ export default function LeagueAdminPanel({
 
     setGmailDraftUrl("");
     if (inviteEmail.trim()) {
-      const mailRes = await sendInviteEmail({
-        to: inviteEmail.trim(),
-        code: inv.code,
-        role: inviteRole,
-        schoolName: school?.name || "",
-        leagueName: league?.leagueName || "District Soccer League",
-        divisions: inviteDivisions,
-        inviteUrl: link,
-      });
-      if (mailRes.ok) {
-        flash(`Invite ${inv.code} emailed via Resend to ${inviteEmail.trim()} & link copied!`);
-      } else {
-        setGmailDraftUrl(mailRes.gmailComposeUrl || "");
-        flash(
-          `Invite ${inv.code} created & link copied! (${mailRes.error || "Configure RESEND_API_KEY in Vercel or open Gmail draft."})`
-        );
+      setSendingCode(inv.code);
+      try {
+        const mailRes = await sendInviteEmail({
+          to: inviteEmail.trim(),
+          code: inv.code,
+          role: inviteRole,
+          schoolName: school?.name || "",
+          leagueName: league?.leagueName || "District Soccer League",
+          divisions: inviteDivisions,
+          inviteUrl: link,
+        });
+        if (mailRes.emailLog) {
+          await recordInviteEmailLog(inv.code, mailRes.emailLog);
+        }
+        if (mailRes.ok) {
+          flash(
+            `Invite ${inv.code} emailed via Resend (${mailRes.emailLog?.status || "sent"}) to ${inviteEmail.trim()} & link copied!`
+          );
+        } else {
+          setGmailDraftUrl(mailRes.gmailComposeUrl || "");
+          flash(
+            `Invite ${inv.code} created & link copied — Resend: ${mailRes.error || "Not configured yet."}`
+          );
+        }
+      } finally {
+        setSendingCode("");
       }
     } else {
       flash(`Invite ${inv.code} created & link copied to clipboard!`);
     }
     setInviteEmail("");
+  }
+
+  async function handleResendInviteEmail(inv) {
+    if (!inv.email) return;
+    setSendingCode(inv.code);
+    setGmailDraftUrl("");
+    try {
+      const link = `${window.location.origin}/?invite=${inv.code}`;
+      const mailRes = await sendInviteEmail({
+        to: inv.email,
+        code: inv.code,
+        role: inv.role,
+        schoolName: inv.schoolName || "",
+        leagueName: league?.leagueName || "District Soccer League",
+        divisions: inv.divisions || [],
+        inviteUrl: link,
+      });
+      if (mailRes.emailLog) {
+        await recordInviteEmailLog(inv.code, mailRes.emailLog);
+      }
+      if (mailRes.ok) {
+        flash(`Resend accepted invite ${inv.code} to ${inv.email} (${mailRes.emailLog?.status || "sent"}).`);
+      } else {
+        setGmailDraftUrl(mailRes.gmailComposeUrl || "");
+        flash(`Resend error for ${inv.email}: ${mailRes.error}`);
+      }
+    } finally {
+      setSendingCode("");
+    }
+  }
+
+  async function handleCheckResendStatus(inv) {
+    const emailId = inv.emailLog?.emailId;
+    if (!emailId) return;
+    setCheckingCode(inv.code);
+    try {
+      const res = await checkResendEmailStatus(emailId, inv.emailLog || {});
+      if (res.emailLog) {
+        await recordInviteEmailLog(inv.code, res.emailLog);
+      }
+      if (res.ok) {
+        flash(`Resend live status for ${inv.email}: ${(res.emailLog?.status || "sent").toUpperCase()}`);
+      } else {
+        flash(`Resend status note for ${inv.email}: ${res.error}`);
+      }
+    } finally {
+      setCheckingCode("");
+    }
   }
 
   async function handleToggleUserDivision(userObj, div) {
@@ -548,26 +615,104 @@ export default function LeagueAdminPanel({
           </table>
         </div>
 
-        {/* Active Invites */}
+        {/* Active Invites with Persistent Resend Delivery Status */}
         {invites.length > 0 && (
           <div className="pt-3 border-t border-slate-100 space-y-2">
-            <h4 className="text-xs font-bold uppercase text-slate-500">Recent Invites</h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {invites.map((inv) => (
-                <div
-                  key={inv.code}
-                  className="rounded-xl border border-slate-200 px-3 py-2 flex items-center justify-between text-xs"
-                >
-                  <div>
-                    <span className="font-mono font-bold text-slate-900">{inv.code}</span>{" "}
-                    <span className="uppercase text-slate-500 font-bold">({inv.role})</span>
-                    <div className="text-slate-500">
-                      {inv.schoolName || "District"} · {(inv.divisions || []).map(formatDivisionLabel).join(" & ")}
+            <h4 className="text-xs font-bold uppercase text-slate-500">
+              Recent Invites &amp; Resend Email Status
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {invites.map((inv) => {
+                const badge = getEmailStatusBadgeMeta(inv.emailLog);
+                const sentLabel = formatEmailLogTimestamp(inv.emailLog?.sentAt);
+                const checkedLabel = formatEmailLogTimestamp(inv.emailLog?.checkedAt);
+                return (
+                  <div
+                    key={inv.code}
+                    className="rounded-xl border border-slate-200 p-3 space-y-2 text-xs bg-slate-50/40"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-bold text-slate-900">{inv.code}</span>
+                          <span className="uppercase text-slate-500 font-bold">({inv.role})</span>
+                          {inv.used && (
+                            <span className="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[10px] font-bold">
+                              Redeemed
+                            </span>
+                          )}
+                          {badge && (
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}
+                            >
+                              {badge.label}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-slate-600 mt-0.5 truncate">
+                          {inv.email || "No email (link only)"} · {inv.schoolName || "District"} ·{" "}
+                          {(inv.divisions || []).map(formatDivisionLabel).join(" & ")}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => deleteInvite(inv.code)}
+                        className="font-semibold text-red-600 hover:underline shrink-0"
+                      >
+                        Delete
+                      </button>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2">
+
+                    {/* Resend Metadata: Date Sent, Email ID, Error or Note */}
+                    {inv.emailLog && (
+                      <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 space-y-0.5 text-[11px] text-slate-600">
+                        {sentLabel && (
+                          <div>
+                            <strong>Sent:</strong> {sentLabel}
+                            {checkedLabel ? ` · Checked: ${checkedLabel}` : ""}
+                          </div>
+                        )}
+                        {inv.emailLog.emailId && (
+                          <div className="font-mono text-[10px] text-slate-400 truncate">
+                            Resend ID: {inv.emailLog.emailId}
+                          </div>
+                        )}
+                        {inv.emailLog.error && (
+                          <div className="text-red-700 font-semibold">
+                            Error: {inv.emailLog.error}
+                          </div>
+                        )}
+                        {inv.emailLog.note && (
+                          <div className="text-amber-800 font-medium">
+                            Note: {inv.emailLog.note}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Action Row */}
                     {!inv.used && (
-                      <>
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        {inv.emailLog?.emailId && (
+                          <button
+                            type="button"
+                            disabled={checkingCode === inv.code}
+                            onClick={() => handleCheckResendStatus(inv)}
+                            className="rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 px-2 py-1 font-bold text-sky-900 disabled:opacity-50"
+                          >
+                            {checkingCode === inv.code ? "Checking..." : "🔄 Check Status"}
+                          </button>
+                        )}
+                        {inv.email && (
+                          <button
+                            type="button"
+                            disabled={sendingCode === inv.code}
+                            onClick={() => handleResendInviteEmail(inv)}
+                            className="rounded-lg border border-slate-300 bg-white hover:bg-slate-100 px-2 py-1 font-bold text-slate-700 disabled:opacity-50"
+                          >
+                            {sendingCode === inv.code ? "Sending..." : "📤 Send via Resend"}
+                          </button>
+                        )}
                         <a
                           href={buildGmailInviteDraftUrl({
                             to: inv.email || "",
@@ -586,25 +731,20 @@ export default function LeagueAdminPanel({
                         <button
                           type="button"
                           onClick={() => {
-                            navigator.clipboard?.writeText(`${window.location.origin}/?invite=${inv.code}`).catch(() => {});
+                            navigator.clipboard
+                              ?.writeText(`${window.location.origin}/?invite=${inv.code}`)
+                              .catch(() => {});
                             flash(`Copied invite link ${inv.code}`);
                           }}
                           className="font-bold text-emerald-700 hover:underline"
                         >
                           Copy Link
                         </button>
-                      </>
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => deleteInvite(inv.code)}
-                      className="font-semibold text-red-600 hover:underline"
-                    >
-                      Delete
-                    </button>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

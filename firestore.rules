@@ -66,6 +66,8 @@ rules_version = '2';
 //   - usedByUid: string (optional, redeemer UID, 1..128 chars)
 //   - usedByEmail: string (optional, redeemer email <= 254 chars)
 //   - usedAt: string (ISO 8601) | timestamp (optional)
+//   - emailLog: map (optional, invite email delivery metadata:
+//               { provider, status, emailId, sentAt, checkedAt, error, note })
 //
 // Collection: managerCodes/{code}
 // Document ID: Random uppercase 6-char access code (4..32 chars)
@@ -658,10 +660,30 @@ service cloud.firestore {
         isValidManagerCodeMatch(get(managerCodePath(d.accessCode)).data, d);
     }
 
+    function isValidInviteEmailLog(log) {
+      return log is map &&
+        log.keys().hasOnly([
+          "provider", "status", "emailId", "sentAt", "checkedAt", "error", "note"
+        ]) &&
+        (!("provider" in log) ||
+          (log.provider is string && log.provider in ["", "resend", "smtp", "none"])) &&
+        (!("status" in log) ||
+          (log.status is string && log.status in [
+            "", "sent", "delivered", "opened", "clicked", "bounced",
+            "complained", "delivery_delayed", "failed", "not_configured"
+          ])) &&
+        isValidOptionalString(log, "emailId", 0, 128) &&
+        (!("sentAt" in log) || log.sentAt == "" || isValidTimestampOrIso(log.sentAt)) &&
+        (!("checkedAt" in log) || log.checkedAt == "" || isValidTimestampOrIso(log.checkedAt)) &&
+        isValidOptionalString(log, "error", 0, 500) &&
+        isValidOptionalString(log, "note", 0, 500);
+    }
+
     function isValidInvite(data, codeId) {
       return hasOnlyAllowedFields([
           "code", "email", "role", "schoolId", "schoolName", "divisions",
-          "used", "createdBy", "createdAt", "usedByUid", "usedByEmail", "usedAt"
+          "used", "createdBy", "createdAt", "usedByUid", "usedByEmail", "usedAt",
+          "emailLog"
         ]) &&
         hasRequiredFields([
           "code", "email", "role", "schoolId", "schoolName", "divisions",
@@ -690,7 +712,8 @@ service cloud.firestore {
         isValidOptionalString(data, "usedByUid", 1, 128) &&
         (!("usedByEmail" in data) ||
           (data.usedByEmail is string && (data.usedByEmail == "" || isValidEmail(data.usedByEmail)))) &&
-        (!("usedAt" in data) || isValidTimestampOrIso(data.usedAt));
+        (!("usedAt" in data) || isValidTimestampOrIso(data.usedAt)) &&
+        (!("emailLog" in data) || isValidInviteEmailLog(data.emailLog));
     }
 
     function isValidManagerCode(data, codeId) {
@@ -983,6 +1006,12 @@ service cloud.firestore {
         ]) &&
         (
           isActiveAdmin() ||
+          // Active coach recording Resend / SMTP delivery status on their own school's invites
+          (isActiveCoach() &&
+            isMySchool(resource.data.schoolId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              "emailLog"
+            ])) ||
           // Single-use redemption immediately after creating users/{uid}
           (isAuthenticated() &&
             isEmailVerified() &&

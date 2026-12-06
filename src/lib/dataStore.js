@@ -783,6 +783,26 @@ export async function redeemInvite(code, uid, email, displayName) {
   return { id: uid, ...userDoc };
 }
 
+export async function recordInviteEmailLog(code, emailLog) {
+  const cleanCode = String(code || "").trim().toUpperCase();
+  if (!cleanCode || !emailLog) return;
+  if (isDemoMode) {
+    const store = loadDemoStore();
+    const idx = (store.invites || []).findIndex((i) => i.code === cleanCode);
+    if (idx >= 0) {
+      store.invites[idx] = { ...store.invites[idx], emailLog };
+      persistDemoStore();
+    }
+    return;
+  }
+  markWriteStart();
+  try {
+    await updateDoc(doc(db, "invites", cleanCode), { emailLog });
+  } finally {
+    markWriteDone();
+  }
+}
+
 export async function deleteInvite(code) {
   if (isDemoMode) {
     const store = loadDemoStore();
