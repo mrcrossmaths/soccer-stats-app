@@ -101,7 +101,7 @@ export default function TeamStatsPage({
               {school.mascot ? `${school.mascot} · ` : ""}
               Record: {stats.teamTotals.w}-{stats.teamTotals.l}-{stats.teamTotals.t}
               {stats.teamTotals.pkWins > 0 ? ` (${stats.teamTotals.pkWins} PK adv)` : ""} ·{" "}
-              {publicOnly ? "Public View (First Name + Last Initial + Grade)" : "Coach View (Full Player Names)"}
+              {publicOnly ? "Public View (First Name + Last Initial)" : "Coach View (Full Player Names)"}
             </p>
           </div>
         </div>
@@ -205,9 +205,9 @@ export default function TeamStatsPage({
                   <tr className="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500 bg-slate-50/50">
                     <th className="px-3 py-2.5 text-left">#</th>
                     <th className="px-3 py-2.5 text-left">Player</th>
-                    <th className="px-2 py-2.5 text-center">Grade</th>
+                    {!publicOnly && <th className="px-2 py-2.5 text-center">Grade</th>}
                     <th className="px-2 py-2.5 text-center">GP</th>
-                    <th className="px-2 py-2.5 text-center">Min</th>
+                    {!publicOnly && <th className="px-2 py-2.5 text-center">Min</th>}
                     <th className="px-2 py-2.5 text-center">G</th>
                     <th className="px-2 py-2.5 text-center">A</th>
                     <th className="px-2 py-2.5 text-center">PTS</th>
@@ -225,11 +225,15 @@ export default function TeamStatsPage({
                       <td className="px-3 py-2 font-bold text-slate-900 whitespace-nowrap">
                         {formatPlayerName(p.firstName, p.lastName, publicOnly)}
                       </td>
-                      <td className="px-2 py-2 text-center text-slate-500">
-                        {formatGradeLabel(p.grade) || "—"}
-                      </td>
+                      {!publicOnly && (
+                        <td className="px-2 py-2 text-center text-slate-500">
+                          {formatGradeLabel(p.grade) || "—"}
+                        </td>
+                      )}
                       <td className="px-2 py-2 text-center font-mono">{p.gp}</td>
-                      <td className="px-2 py-2 text-center font-mono">{p.fieldMinutes + p.gkMinutes}</td>
+                      {!publicOnly && (
+                        <td className="px-2 py-2 text-center font-mono">{p.fieldMinutes + p.gkMinutes}</td>
+                      )}
                       <td className="px-2 py-2 text-center font-mono font-black text-emerald-700">{p.goals}</td>
                       <td className="px-2 py-2 text-center font-mono font-bold text-sky-700">{p.assists}</td>
                       <td className="px-2 py-2 text-center font-mono font-extrabold text-slate-900">{p.points}</td>
@@ -255,8 +259,8 @@ export default function TeamStatsPage({
                   <tr className="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
                     <th className="px-3 py-2.5 text-left">#</th>
                     <th className="px-3 py-2.5 text-left">Keeper</th>
-                    <th className="px-2 py-2.5 text-center">Grade</th>
-                    <th className="px-2 py-2.5 text-center">GK Min</th>
+                    {!publicOnly && <th className="px-2 py-2.5 text-center">Grade</th>}
+                    {!publicOnly && <th className="px-2 py-2.5 text-center">GK Min</th>}
                     <th className="px-2 py-2.5 text-center">Saves</th>
                     <th className="px-2 py-2.5 text-center">GA</th>
                     <th className="px-2 py-2.5 text-center">SV%</th>
@@ -267,7 +271,7 @@ export default function TeamStatsPage({
                 <tbody className="divide-y divide-slate-100">
                   {stats.goalkeepers.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="px-4 py-6 text-center text-slate-400">
+                      <td colSpan={publicOnly ? 7 : 9} className="px-4 py-6 text-center text-slate-400">
                         No goalkeeper stats logged yet.
                       </td>
                     </tr>
@@ -278,10 +282,14 @@ export default function TeamStatsPage({
                       <td className="px-3 py-2.5 font-bold text-slate-900">
                         {formatPlayerName(k.firstName, k.lastName, publicOnly)}
                       </td>
-                      <td className="px-2 py-2.5 text-center text-slate-500">
-                        {formatGradeLabel(k.grade) || "—"}
-                      </td>
-                      <td className="px-2 py-2.5 text-center font-mono">{k.gkMinutes}</td>
+                      {!publicOnly && (
+                        <td className="px-2 py-2.5 text-center text-slate-500">
+                          {formatGradeLabel(k.grade) || "—"}
+                        </td>
+                      )}
+                      {!publicOnly && (
+                        <td className="px-2 py-2.5 text-center font-mono">{k.gkMinutes}</td>
+                      )}
                       <td className="px-2 py-2.5 text-center font-mono font-black text-emerald-700">{k.saves}</td>
                       <td className="px-2 py-2.5 text-center font-mono text-rose-700">{k.goalsAllowed}</td>
                       <td className="px-2 py-2.5 text-center font-mono">{k.savePct}</td>
@@ -299,7 +307,7 @@ export default function TeamStatsPage({
         </div>
       )}
 
-      {/* SUB-TAB 2: TEAM RECORDS (Full names for coaches, First L. + Grade for public!) */}
+      {/* SUB-TAB 2: TEAM RECORDS (Full names + grade for coaches, First L. only for public) */}
       {subTab === "records" && teamRecords && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {[
@@ -323,7 +331,9 @@ export default function TeamStatsPage({
                     <div>
                       <span className="font-black text-slate-400 mr-2">#{i + 1}</span>
                       <span className="font-bold text-slate-900">{r.displayName}</span>
-                      <span className="text-slate-500 ml-1.5">({formatGradeLabel(r.grade)})</span>
+                      {!publicOnly && r.grade && (
+                        <span className="text-slate-500 ml-1.5">({formatGradeLabel(r.grade)})</span>
+                      )}
                       {card.isGame && (
                         <div className="text-[11px] text-slate-400 pl-6">
                           vs {r.opponent} · {r.matchDate}

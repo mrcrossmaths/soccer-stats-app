@@ -404,7 +404,7 @@ export default function MatchBoxScore({
               </h3>
               <span className="text-xs text-slate-500">
                 {effectivePublicOnly
-                  ? "Public View (First Name + Last Initial + Grade)"
+                  ? "Public View (First Name + Last Initial)"
                   : "Coach Full-Name View"}
               </span>
             </div>
@@ -415,9 +415,9 @@ export default function MatchBoxScore({
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase text-slate-500">
                     <th className="px-3 py-2.5 text-left">#</th>
                     <th className="px-3 py-2.5 text-left">Player</th>
-                    <th className="px-2 py-2.5 text-center">Gr</th>
+                    {!effectivePublicOnly && <th className="px-2 py-2.5 text-center">Gr</th>}
                     <th className="px-2 py-2.5 text-center">GP</th>
-                    <th className="px-2 py-2.5 text-center">Min</th>
+                    {!effectivePublicOnly && <th className="px-2 py-2.5 text-center">Min</th>}
                     <th className="px-2 py-2.5 text-center">SH</th>
                     <th className="px-2 py-2.5 text-center">SOG</th>
                     <th className="px-2 py-2.5 text-center">G</th>
@@ -450,9 +450,11 @@ export default function MatchBoxScore({
                         <td className="px-3 py-2 font-bold text-slate-900 whitespace-nowrap">
                           {formatPlayerName(p.firstName, p.lastName, effectivePublicOnly)}
                         </td>
-                        <td className="px-2 py-2 text-center text-slate-500">
-                          {formatGradeLabel(p.grade) || "—"}
-                        </td>
+                        {!effectivePublicOnly && (
+                          <td className="px-2 py-2 text-center text-slate-500">
+                            {formatGradeLabel(p.grade) || "—"}
+                          </td>
+                        )}
                         <td className="px-2 py-2 text-center">
                           {editMode ? (
                             <input
@@ -468,21 +470,23 @@ export default function MatchBoxScore({
                             <span className="text-slate-300">—</span>
                           )}
                         </td>
-                        <td className="px-2 py-2 text-center font-mono">
-                          {editMode ? (
-                            <input
-                              type="number"
-                              min={0}
-                              defaultValue={secondsToMinutes(p.fieldSeconds, p.played)}
-                              onBlur={(e) =>
-                                handleQuickEditStat(p.playerId, "fieldMinutes", e.target.value)
-                              }
-                              className="w-12 text-center rounded border border-slate-300 py-0.5"
-                            />
-                          ) : (
-                            totalMins
-                          )}
-                        </td>
+                        {!effectivePublicOnly && (
+                          <td className="px-2 py-2 text-center font-mono">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                min={0}
+                                defaultValue={secondsToMinutes(p.fieldSeconds, p.played)}
+                                onBlur={(e) =>
+                                  handleQuickEditStat(p.playerId, "fieldMinutes", e.target.value)
+                                }
+                                className="w-12 text-center rounded border border-slate-300 py-0.5"
+                              />
+                            ) : (
+                              totalMins
+                            )}
+                          </td>
+                        )}
                         {["shots", "shotsOnGoal", "goals", "assists", "steals", "yellowCards", "redCards"].map(
                           (field) => (
                             <td
@@ -534,8 +538,8 @@ export default function MatchBoxScore({
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase text-slate-500">
                     <th className="px-3 py-2.5 text-left">#</th>
                     <th className="px-3 py-2.5 text-left">Keeper</th>
-                    <th className="px-2 py-2.5 text-center">Gr</th>
-                    <th className="px-2 py-2.5 text-center">Min in Net</th>
+                    {!effectivePublicOnly && <th className="px-2 py-2.5 text-center">Gr</th>}
+                    {!effectivePublicOnly && <th className="px-2 py-2.5 text-center">Min in Net</th>}
                     <th className="px-2 py-2.5 text-center">Saves (SV)</th>
                     <th className="px-2 py-2.5 text-center">GA</th>
                     <th className="px-2 py-2.5 text-center">SV%</th>
@@ -546,7 +550,7 @@ export default function MatchBoxScore({
                 <tbody className="divide-y divide-slate-100">
                   {gkRows.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="px-4 py-6 text-center text-slate-400">
+                      <td colSpan={effectivePublicOnly ? 7 : 9} className="px-4 py-6 text-center text-slate-400">
                         No goalkeeper stats recorded for this match.
                       </td>
                     </tr>
@@ -562,24 +566,28 @@ export default function MatchBoxScore({
                         <td className="px-3 py-2.5 font-bold text-slate-900">
                           {formatPlayerName(k.firstName, k.lastName, effectivePublicOnly)}
                         </td>
-                        <td className="px-2 py-2.5 text-center text-slate-500">
-                          {formatGradeLabel(k.grade) || "—"}
-                        </td>
-                        <td className="px-2 py-2.5 text-center font-mono">
-                          {editMode ? (
-                            <input
-                              type="number"
-                              min={0}
-                              defaultValue={gkMin}
-                              onBlur={(e) =>
-                                handleQuickEditStat(k.playerId, "gkMinutes", e.target.value)
-                              }
-                              className="w-12 text-center rounded border border-slate-300 py-0.5"
-                            />
-                          ) : (
-                            gkMin
-                          )}
-                        </td>
+                        {!effectivePublicOnly && (
+                          <td className="px-2 py-2.5 text-center text-slate-500">
+                            {formatGradeLabel(k.grade) || "—"}
+                          </td>
+                        )}
+                        {!effectivePublicOnly && (
+                          <td className="px-2 py-2.5 text-center font-mono">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                min={0}
+                                defaultValue={gkMin}
+                                onBlur={(e) =>
+                                  handleQuickEditStat(k.playerId, "gkMinutes", e.target.value)
+                                }
+                                className="w-12 text-center rounded border border-slate-300 py-0.5"
+                              />
+                            ) : (
+                              gkMin
+                            )}
+                          </td>
+                        )}
                         <td className="px-2 py-2.5 text-center font-mono font-extrabold text-emerald-700">
                           {editMode ? (
                             <input

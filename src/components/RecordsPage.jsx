@@ -43,7 +43,7 @@ export default function RecordsPage({
         division,
         season: selectedSeason === "ALL" ? "" : selectedSeason,
         schoolId: selectedSchoolId,
-        gradeFilter: selectedGrade,
+        gradeFilter: publicOnly ? "ALL" : selectedGrade,
         publicOnly,
         regulationMinutes: regMin,
       }),
@@ -60,7 +60,7 @@ export default function RecordsPage({
           { title: "🛡️ Steals / Tackles", subtitle: "Season Leaders", rows: records.season.steals, formatVal: (r) => r.steals },
           { title: "🧤 Goalkeeper Saves", subtitle: "Season Leaders", rows: records.season.saves, formatVal: (r) => r.saves },
           { title: "🧱 Shutouts (SHO)", subtitle: "Solo + 0.5 Shared", rows: records.season.shutouts, formatVal: (r) => r.totalShutouts },
-          { title: "⭐ Best Goals Against Avg", subtitle: "Min 30 GK min", rows: records.season.bestGaa, formatVal: (r) => r.gaaFormatted },
+          { title: "⭐ Best Goals Against Avg", subtitle: publicOnly ? "Qualified Keepers" : "Min 30 GK min", rows: records.season.bestGaa, formatVal: (r) => r.gaaFormatted },
         ]
       : [
           { title: "⚽ Single-Game Goals", subtitle: "Best Individual Match", rows: records.singleGame.goals, formatVal: (r) => r.goals, isGame: true },
@@ -84,7 +84,7 @@ export default function RecordsPage({
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               {publicOnly
-                ? "Public leaderboard displays First Name, Last Initial, and Grade."
+                ? "Public leaderboard displays First Name and Last Initial only."
                 : "Coach view displays full player names across all league and team records."}
             </p>
           </div>
@@ -157,18 +157,20 @@ export default function RecordsPage({
               ))}
             </select>
 
-            <select
-              value={selectedGrade}
-              onChange={(e) => setSelectedGrade(e.target.value)}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-700"
-            >
-              <option value="ALL">All Grades</option>
-              {GRADES.map((g) => (
-                <option key={g} value={g}>
-                  {formatGradeLabel(g)} Grade
-                </option>
-              ))}
-            </select>
+            {!publicOnly && (
+              <select
+                value={selectedGrade}
+                onChange={(e) => setSelectedGrade(e.target.value)}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-700"
+              >
+                <option value="ALL">All Grades</option>
+                {GRADES.map((g) => (
+                  <option key={g} value={g}>
+                    {formatGradeLabel(g)} Grade
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
       </div>
@@ -207,10 +209,12 @@ export default function RecordsPage({
                       </span>
                       <div className="min-w-0">
                         <div className="text-sm font-extrabold text-slate-900 truncate">
-                          {row.displayName}{" "}
-                          <span className="text-xs font-semibold text-slate-500">
-                            · {formatGradeLabel(row.grade) || "—"}
-                          </span>
+                          {row.displayName}
+                          {!publicOnly && (
+                            <span className="text-xs font-semibold text-slate-500">
+                              {" "}· {formatGradeLabel(row.grade) || "—"}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-500 truncate flex items-center gap-1.5">
                           <span

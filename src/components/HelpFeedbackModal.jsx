@@ -109,8 +109,8 @@ export default function HelpFeedbackModal({ userProfile, onClose }) {
               <div className="rounded-xl bg-sky-50 border border-sky-200 p-3.5">
                 <h4 className="font-extrabold text-sky-950">🔒 Student Privacy on Public Site</h4>
                 <p className="mt-1 text-sky-900">
-                  Coaches and managers see full player names. The public League Standings, Team Stats, and Records pages automatically display only{" "}
-                  <strong>First Name, Last Initial, and Grade</strong>.
+                  Coaches and managers see full player names, grades, and minutes played for their own team. The public League Standings, Team Stats, Box Scores, and Records pages automatically display only{" "}
+                  <strong>First Name and Last Initial</strong> (with player grade levels and minutes played hidden).
                 </p>
               </div>
             </div>

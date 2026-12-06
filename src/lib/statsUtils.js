@@ -664,54 +664,81 @@ export function exportBoxScoreCsv(match, schoolId, schoolName, publicOnly = fals
       .join(",")
   );
   lines.push("");
-  lines.push(["#", "Player", "Grade", "GP", "Min", "SH", "SOG", "G", "A", "STL", "YC", "RC"].join(","));
+  lines.push(
+    (publicOnly
+      ? ["#", "Player", "GP", "SH", "SOG", "G", "A", "STL", "YC", "RC"]
+      : ["#", "Player", "Grade", "GP", "Min", "SH", "SOG", "G", "A", "STL", "YC", "RC"]
+    ).join(",")
+  );
 
   const rows = Object.values(sheet.playerStats || {}).sort(
     (a, b) => Number(a.jerseyNumber || 999) - Number(b.jerseyNumber || 999)
   );
   rows.forEach((p) => {
     const mins = secondsToMinutes((p.fieldSeconds || 0) + (p.gkSeconds || 0), p.played);
-    lines.push(
-      [
-        p.jerseyNumber,
-        formatPlayerName(p.firstName, p.lastName, publicOnly),
-        p.grade,
-        p.played ? "Yes" : "",
-        mins,
-        p.shots || 0,
-        p.shotsOnGoal || 0,
-        p.goals || 0,
-        p.assists || 0,
-        p.steals || 0,
-        p.yellowCards || 0,
-        p.redCards || 0,
-      ]
-        .map(esc)
-        .join(",")
-    );
+    const fieldRow = publicOnly
+      ? [
+          p.jerseyNumber,
+          formatPlayerName(p.firstName, p.lastName, publicOnly),
+          p.played ? "Yes" : "",
+          p.shots || 0,
+          p.shotsOnGoal || 0,
+          p.goals || 0,
+          p.assists || 0,
+          p.steals || 0,
+          p.yellowCards || 0,
+          p.redCards || 0,
+        ]
+      : [
+          p.jerseyNumber,
+          formatPlayerName(p.firstName, p.lastName, publicOnly),
+          p.grade,
+          p.played ? "Yes" : "",
+          mins,
+          p.shots || 0,
+          p.shotsOnGoal || 0,
+          p.goals || 0,
+          p.assists || 0,
+          p.steals || 0,
+          p.yellowCards || 0,
+          p.redCards || 0,
+        ];
+    lines.push(fieldRow.map(esc).join(","));
   });
 
   lines.push("");
-  lines.push(["#", "Goalkeeper", "Grade", "GK Min", "SV", "GA", "SV%", "GAA", "SHO"].join(","));
+  lines.push(
+    (publicOnly
+      ? ["#", "Goalkeeper", "SV", "GA", "SV%", "GAA", "SHO"]
+      : ["#", "Goalkeeper", "Grade", "GK Min", "SV", "GA", "SV%", "GAA", "SHO"]
+    ).join(",")
+  );
   rows
     .filter((p) => (p.gkSeconds || 0) > 0 || (p.saves || 0) > 0 || (p.goalsAllowed || 0) > 0)
     .forEach((k) => {
       const gkMin = secondsToMinutes(k.gkSeconds, true);
-      lines.push(
-        [
-          k.jerseyNumber,
-          formatPlayerName(k.firstName, k.lastName, publicOnly),
-          k.grade,
-          gkMin,
-          k.saves || 0,
-          k.goalsAllowed || 0,
-          formatSavePct(k.saves, k.goalsAllowed),
-          formatGaa(k.goalsAllowed, gkMin, regMin),
-          shutouts[k.playerId] || "",
-        ]
-          .map(esc)
-          .join(",")
-      );
+      const gkRow = publicOnly
+        ? [
+            k.jerseyNumber,
+            formatPlayerName(k.firstName, k.lastName, publicOnly),
+            k.saves || 0,
+            k.goalsAllowed || 0,
+            formatSavePct(k.saves, k.goalsAllowed),
+            formatGaa(k.goalsAllowed, gkMin, regMin),
+            shutouts[k.playerId] || "",
+          ]
+        : [
+            k.jerseyNumber,
+            formatPlayerName(k.firstName, k.lastName, publicOnly),
+            k.grade,
+            gkMin,
+            k.saves || 0,
+            k.goalsAllowed || 0,
+            formatSavePct(k.saves, k.goalsAllowed),
+            formatGaa(k.goalsAllowed, gkMin, regMin),
+            shutouts[k.playerId] || "",
+          ];
+      lines.push(gkRow.map(esc).join(","));
     });
 
   return lines.join("\n");
