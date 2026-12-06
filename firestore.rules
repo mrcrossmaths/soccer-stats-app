@@ -1,0 +1,1178 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — District Soccer Stats PWA
+// ===============================================================
+//
+// Collection: league/config
+// Document ID: "config" (singleton league configuration)
+// Fields:
+//   - leagueName: string (required, 1..150 chars)
+//   - districtName: string (optional, 0..150 chars)
+//   - currentSeason: string (required, 1..20 chars, e.g. "2026-27")
+//   - availableSeasons: list<string> (optional, 1..20 items, each 1..20 chars)
+//   - defaultHalfLengthMin: number (optional, 5..60)
+//   - defaultOtLengthMin: number (optional, 5..30)
+//   - defaultPlayersOnField: number (optional, 5..11)
+//   - pointsForWin: number (optional, 0..10)
+//   - pointsForTie: number (optional, 0..10)
+//   - pointsForLoss: number (optional, 0..10)
+//   - createdAt: string (ISO 8601) | timestamp (optional, immutable once set)
+//   - updatedAt: string (ISO 8601) | timestamp (optional)
+//
+// Collection: teams/{schoolId}
+// Document ID: School slug or school_<timestamp>
+// Fields:
+//   - name: string (required, 1..150 chars)
+//   - initials: string (optional, 0..16 chars)
+//   - mascot: string (optional, 0..100 chars)
+//   - primaryColor: string (optional, "" or 6-digit hex #RRGGBB)
+//   - logoUrl: string (optional, "", http(s):// URL <= 2048 chars, or
+//              raster data:image/(png|jpeg|webp|gif);base64,... <= 350000 chars)
+//   - currentSeason: string (optional, 0..20 chars)
+//   - active: bool (optional, immutable for coaches)
+//   - createdAt: string (ISO 8601) | timestamp (optional)
+//   - updatedAt: string (ISO 8601) | timestamp (optional)
+//
+// Collection: users/{uid}
+// Document ID: Firebase Auth UID (Google staff or anonymous manager-code session)
+// Fields:
+//   - name: string (required, 1..120 chars)
+//   - email: string (required on create; "" for access-code sessions, valid email <= 254 chars otherwise, immutable)
+//   - role: string (required, enum: "admin" | "coach" | "manager")
+//   - schoolId: string (optional, 0..128 chars; "" for admin)
+//   - schoolName: string (optional, 0..150 chars; "" for admin)
+//   - divisions: list<string> (required, 1..2 unique items from ["boys", "girls"])
+//   - inviteCode: string (optional, 4..32 chars, code redeemed at signup, immutable)
+//   - accessCode: string (optional, 4..32 chars, sideline manager access code, immutable)
+//   - isAccessCodeSession: bool (optional, true for sideline access-code sessions, immutable)
+//   - active: bool (required)
+//   - createdBy: string (optional, 0..128 chars, creator UID, immutable)
+//   - createdAt: string (ISO 8601) | timestamp (optional, immutable once set)
+//   - updatedAt: string (ISO 8601) | timestamp (optional)
+//
+// Collection: invites/{code}
+// Document ID: Random uppercase 8-char invite code (4..32 chars)
+// Fields:
+//   - code: string (required, must equal document ID, 4..32 chars, immutable)
+//   - email: string (required, "" or valid email <= 254 chars, immutable)
+//   - role: string (required, enum: "admin" | "coach" | "manager", immutable)
+//   - schoolId: string (required, 0..128 chars; "" for admin, >=1 char for coach/manager, immutable)
+//   - schoolName: string (required, 0..150 chars, immutable)
+//   - divisions: list<string> (required, 1..2 unique items from ["boys", "girls"], immutable)
+//   - used: bool (required, false on create, transitions false -> true on redemption)
+//   - createdBy: string (required, creator UID, 1..128 chars, immutable)
+//   - createdAt: string (ISO 8601) | timestamp (required, immutable)
+//   - usedByUid: string (optional, redeemer UID, 1..128 chars)
+//   - usedByEmail: string (optional, redeemer email <= 254 chars)
+//   - usedAt: string (ISO 8601) | timestamp (optional)
+//
+// Collection: managerCodes/{code}
+// Document ID: Random uppercase 6-char access code (4..32 chars)
+// Fields:
+//   - code: string (required, must equal document ID, 4..32 chars, immutable)
+//   - schoolId: string (required, 1..128 chars, immutable)
+//   - schoolName: string (required, 0..150 chars)
+//   - divisions: list<string> (required, 1..2 unique items from ["boys", "girls"])
+//   - label: string (required, 1..120 chars)
+//   - active: bool (required; pausing/deleting immediately revokes access-code manager sessions)
+//   - createdBy: string (required, creator UID, 1..128 chars, immutable)
+//   - createdAt: string (ISO 8601) | timestamp (required, immutable)
+//   - updatedAt: string (ISO 8601) | timestamp (optional)
+//
+// Collection: players/{playerId}
+// Document ID: Auto-generated Firestore ID
+// Fields (Private team rosters — NOT publicly readable):
+//   - schoolId: string (required, 1..128 chars, immutable)
+//   - division: string (required, enum: "boys" | "girls")
+//   - season: string (required, 0..20 chars)
+//   - jerseyNumber: string (required, 0..10 chars)
+//   - firstName: string (required, 0..80 chars; firstName or lastName must be non-empty)
+//   - lastName: string (required, 0..80 chars; firstName or lastName must be non-empty)
+//   - grade: string (required, 0..10 chars)
+//   - primaryPosition: string (required, enum: "GK" | "DEF" | "MID" | "FWD")
+//   - active: bool (optional)
+//   - createdAt: string (ISO 8601) | timestamp (optional, immutable once set)
+//   - updatedAt: string (ISO 8601) | timestamp (optional)
+//
+// Collection: formations/{formationId}
+// Document ID: form_<timestamp> or custom ID
+// Fields:
+//   - schoolId: string (required, 1..128 chars, immutable)
+//   - name: string (required, 1..100 chars)
+//   - playerCount: number (required, 5..11)
+//   - slots: list<map> (required, 1..11 items, each { id, label, role, x, y })
+//   - createdAt: string (ISO 8601) | timestamp (optional)
+//   - updatedAt: string (ISO 8601) | timestamp (optional)
+//
+// Collection: matches/{matchId}
+// Document ID: Auto-generated Firestore ID
+// Fields (Public standings, schedules, box scores & league records):
+//   - season: string (required, 0..20 chars, immutable for non-admins)
+//   - division: string (required, enum: "boys" | "girls", immutable for non-admins)
+//   - date: string (required, 4..40 chars, e.g. YYYY-MM-DD)
+//   - time: string (optional, 0..20 chars)
+//   - fieldLocation: string (optional, 0..150 chars)
+//   - homeSchoolId: string (required, 0..128 chars; "" for outside/non-league home opponent)
+//   - homeTeamName: string (required, 1..150 chars)
+//   - awaySchoolId: string (required, 0..128 chars; "" for outside/non-league away opponent)
+//   - awayTeamName: string (required, 1..150 chars)
+//   - isLeagueGame: bool (required)
+//   - isPostSeason: bool (required)
+//   - halfLengthMin: number (required, 5..60)
+//   - otLengthMin: number (required, 5..30)
+//   - playersOnField: number (required, 5..11)
+//   - status: string (required, enum: "scheduled" | "live" | "final")
+//   - scores: map (required, { home: { h1, h2, ot, final }, away: { h1, h2, ot, final } })
+//   - wentToOvertime: bool (required)
+//   - wentToPenalties: bool (required)
+//   - penaltyShootout: map (required, { home: 0..99, away: 0..99, winner: "" | "home" | "away" })
+//   - teamSheets: map<schoolId, TeamSheet> (required, <= 4 entries; coaches/managers may only edit their own schoolId key)
+//       TeamSheet fields (all optional):
+//         - playerCount: number (5..11)
+//         - formationId: string (0..128 chars)
+//         - formationName: string (0..100 chars)
+//         - formationSlots: list<map> (1..11 items, each { id, label, role, x, y })
+//         - lineup: map (<= 15 entries, slotId -> playerId)
+//         - startingLineup: map (<= 15 entries, 1st-half starting lineup snapshot)
+//         - absentPlayerIds: list (<= 60 entries, player IDs marked absent for the match)
+//         - playerStats: map (<= 60 entries, playerId -> stat map)
+//         - setPieces: map ({ our, opp } set piece counters)
+//         - events: list (<= 250 match events)
+//         - clockState: map ({ period, periodElapsedSec })
+//         - updatedAt: string (ISO 8601) | timestamp
+//   - createdBy: string (optional, 0..128 chars, immutable once set)
+//   - createdAt: string (ISO 8601) | timestamp (optional, immutable once set)
+//   - updatedAt: string (ISO 8601) | timestamp (optional)
+//
+// Collection: feedback/{feedbackId}
+// Document ID: Auto-generated Firestore ID
+// Fields:
+//   - category: string (required, enum: "question" | "help" | "bug" | "suggestion", immutable)
+//   - subject: string (optional, 0..200 chars, immutable)
+//   - message: string (required, 1..5000 chars, immutable)
+//   - userId: string | null (required == auth.uid on create, immutable)
+//   - userName: string (optional, 0..120 chars, immutable)
+//   - userRole: string (optional, enum: "admin" | "coach" | "manager" | "public", immutable)
+//   - schoolId: string (optional, 0..128 chars, immutable)
+//   - status: string (required, enum: "open" | "resolved"; "open" on create)
+//   - createdAt: string (ISO 8601) | timestamp (required, immutable)
+//   - resolvedAt: string (ISO 8601) | timestamp | null (optional)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions — Auth, RBAC & Revocation Checks
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function authEmail() {
+      return isAuthenticated() &&
+        ("email" in request.auth.token) &&
+        request.auth.token.email is string
+        ? request.auth.token.email.lower()
+        : "";
+    }
+
+    function isEmailVerified() {
+      return isAuthenticated() &&
+        ("email_verified" in request.auth.token) &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdminEmail() {
+      return isEmailVerified() &&
+        authEmail() in ["ddprophoto@gmail.com"];
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function managerCodePath(code) {
+      return /databases/$(database)/documents/managerCodes/$(code);
+    }
+
+    function userDocExists() {
+      return isAuthenticated() && exists(userDocPath(request.auth.uid));
+    }
+
+    function userData() {
+      return get(userDocPath(request.auth.uid)).data;
+    }
+
+    function isActiveAdmin() {
+      return userDocExists() &&
+        userData().get("active", true) == true &&
+        userData().get("role", "") is string &&
+        userData().get("role", "").lower() == "admin";
+    }
+
+    function isActiveCoach() {
+      return userDocExists() &&
+        userData().get("active", true) == true &&
+        userData().get("role", "") is string &&
+        userData().get("role", "").lower() == "coach";
+    }
+
+    // Active Manager check: if signed in via Sideline Manager Access Code,
+    // verify the backing managerCodes/{accessCode} doc still exists and is active == true
+    // so pausing or deleting the code revokes sideline access immediately.
+    function isActiveManager() {
+      return userDocExists() &&
+        userData().get("active", true) == true &&
+        userData().get("role", "") is string &&
+        userData().get("role", "").lower() == "manager" &&
+        (
+          userData().get("isAccessCodeSession", false) != true ||
+          (
+            userData().get("accessCode", "") is string &&
+            userData().get("accessCode", "").size() >= 4 &&
+            userData().get("accessCode", "").size() <= 32 &&
+            exists(managerCodePath(userData().accessCode)) &&
+            get(managerCodePath(userData().accessCode)).data.get("active", false) == true &&
+            get(managerCodePath(userData().accessCode)).data.get("schoolId", "") == userData().get("schoolId", "")
+          )
+        );
+    }
+
+    function isActiveStaff() {
+      return isActiveAdmin() || isActiveCoach() || isActiveManager();
+    }
+
+    function mySchoolId() {
+      return userData().get("schoolId", "");
+    }
+
+    // Ensures staff has a non-empty schoolId and matches the target schoolId
+    // (prevents unassigned "" schoolId from matching "" non-league opponents,
+    // and keeps resource.data.schoolId == mySchoolId() statically provable for list queries).
+    function isMySchool(schoolId) {
+      return mySchoolId() is string &&
+        mySchoolId().size() >= 1 &&
+        schoolId == mySchoolId();
+    }
+
+    function myDivisions() {
+      return userData().get("divisions", []);
+    }
+
+    function hasDivisionAccess(div) {
+      return div is string &&
+        div in ["boys", "girls"] &&
+        myDivisions() is list &&
+        div in myDivisions();
+    }
+
+    function hasAllDivisionsAccess(divs) {
+      return isValidDivisionsList(divs) &&
+        myDivisions() is list &&
+        myDivisions().hasAll(divs);
+    }
+
+    function matchInvolvesMySchool(matchData) {
+      return isMySchool(matchData.get("homeSchoolId", "")) ||
+        isMySchool(matchData.get("awaySchoolId", ""));
+    }
+
+    // ===============================================================
+    // Helper Functions — Field & Data Primitives
+    // ===============================================================
+
+    function uidUnchanged() {
+      return !("uid" in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !("uid" in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isImmutableOnceSet(field) {
+      return !(field in resource.data) ||
+        ((field in request.resource.data) && request.resource.data[field] == resource.data[field]);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidTimestampOrIso(val) {
+      return val is timestamp ||
+        (val is string &&
+         val.size() >= 19 &&
+         val.size() <= 40 &&
+         val.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z?$"));
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    function isValidDivisionsList(divs) {
+      return divs is list &&
+        divs.size() >= 1 &&
+        divs.size() <= 2 &&
+        divs[0] is string &&
+        divs[0] in ["boys", "girls"] &&
+        (divs.size() < 2 || (divs[1] is string && divs[1] in ["boys", "girls"] && divs[1] != divs[0]));
+    }
+
+    function isValidSeasonEntry(val) {
+      return val is string && val.size() >= 1 && val.size() <= 20;
+    }
+
+    // Deep array inspection for availableSeasons (max 20 seasons)
+    function isValidSeasonsList(seasons) {
+      return seasons is list &&
+        seasons.size() >= 1 &&
+        seasons.size() <= 20 &&
+        (seasons.size() <= 0 || isValidSeasonEntry(seasons[0])) &&
+        (seasons.size() <= 1 || isValidSeasonEntry(seasons[1])) &&
+        (seasons.size() <= 2 || isValidSeasonEntry(seasons[2])) &&
+        (seasons.size() <= 3 || isValidSeasonEntry(seasons[3])) &&
+        (seasons.size() <= 4 || isValidSeasonEntry(seasons[4])) &&
+        (seasons.size() <= 5 || isValidSeasonEntry(seasons[5])) &&
+        (seasons.size() <= 6 || isValidSeasonEntry(seasons[6])) &&
+        (seasons.size() <= 7 || isValidSeasonEntry(seasons[7])) &&
+        (seasons.size() <= 8 || isValidSeasonEntry(seasons[8])) &&
+        (seasons.size() <= 9 || isValidSeasonEntry(seasons[9])) &&
+        (seasons.size() <= 10 || isValidSeasonEntry(seasons[10])) &&
+        (seasons.size() <= 11 || isValidSeasonEntry(seasons[11])) &&
+        (seasons.size() <= 12 || isValidSeasonEntry(seasons[12])) &&
+        (seasons.size() <= 13 || isValidSeasonEntry(seasons[13])) &&
+        (seasons.size() <= 14 || isValidSeasonEntry(seasons[14])) &&
+        (seasons.size() <= 15 || isValidSeasonEntry(seasons[15])) &&
+        (seasons.size() <= 16 || isValidSeasonEntry(seasons[16])) &&
+        (seasons.size() <= 17 || isValidSeasonEntry(seasons[17])) &&
+        (seasons.size() <= 18 || isValidSeasonEntry(seasons[18])) &&
+        (seasons.size() <= 19 || isValidSeasonEntry(seasons[19]));
+    }
+
+    // Supports empty string, http(s) URL, or raster base64 data URL (blocks SVG XSS; bounded to 350KB)
+    function isValidLogoUrl(url) {
+      return url is string &&
+        url.size() <= 350000 &&
+        (url == "" ||
+         isValidUrl(url) ||
+         (url.size() >= 22 && url[0:22] == "data:image/png;base64,") ||
+         (url.size() >= 23 && url[0:23] == "data:image/jpeg;base64,") ||
+         (url.size() >= 23 && url[0:23] == "data:image/webp;base64,") ||
+         (url.size() >= 22 && url[0:22] == "data:image/gif;base64,"));
+    }
+
+    function isValidFormationSlot(slot) {
+      return slot is map &&
+        slot.keys().hasOnly(["id", "label", "role", "x", "y"]) &&
+        slot.keys().hasAll(["id", "label", "role", "x", "y"]) &&
+        slot.id is string && slot.id.size() >= 1 && slot.id.size() <= 40 &&
+        slot.label is string && slot.label.size() <= 20 &&
+        slot.role is string && slot.role in ["GK", "DEF", "MID", "FWD"] &&
+        slot.x is number && slot.x >= 0 && slot.x <= 100 &&
+        slot.y is number && slot.y >= 0 && slot.y <= 100;
+    }
+
+    // Deep array inspection for formation slots (max 11 players on pitch)
+    function isValidFormationSlots(slots) {
+      return slots is list &&
+        slots.size() >= 1 &&
+        slots.size() <= 11 &&
+        (slots.size() <= 0 || isValidFormationSlot(slots[0])) &&
+        (slots.size() <= 1 || isValidFormationSlot(slots[1])) &&
+        (slots.size() <= 2 || isValidFormationSlot(slots[2])) &&
+        (slots.size() <= 3 || isValidFormationSlot(slots[3])) &&
+        (slots.size() <= 4 || isValidFormationSlot(slots[4])) &&
+        (slots.size() <= 5 || isValidFormationSlot(slots[5])) &&
+        (slots.size() <= 6 || isValidFormationSlot(slots[6])) &&
+        (slots.size() <= 7 || isValidFormationSlot(slots[7])) &&
+        (slots.size() <= 8 || isValidFormationSlot(slots[8])) &&
+        (slots.size() <= 9 || isValidFormationSlot(slots[9])) &&
+        (slots.size() <= 10 || isValidFormationSlot(slots[10]));
+    }
+
+    function isValidScoreSide(s) {
+      return s is map &&
+        s.keys().hasOnly(["h1", "h2", "ot", "final"]) &&
+        s.keys().hasAll(["h1", "h2", "ot", "final"]) &&
+        s.h1 is number && s.h1 >= 0 && s.h1 <= 99 &&
+        s.h2 is number && s.h2 >= 0 && s.h2 <= 99 &&
+        s.ot is number && s.ot >= 0 && s.ot <= 99 &&
+        s.final is number && s.final >= 0 && s.final <= 297;
+    }
+
+    function isValidMatchScores(scores) {
+      return scores is map &&
+        scores.keys().hasOnly(["home", "away"]) &&
+        scores.keys().hasAll(["home", "away"]) &&
+        isValidScoreSide(scores.home) &&
+        isValidScoreSide(scores.away);
+    }
+
+    function isValidPenaltyShootout(pk) {
+      return pk is map &&
+        pk.keys().hasOnly(["home", "away", "winner"]) &&
+        pk.keys().hasAll(["home", "away", "winner"]) &&
+        pk.home is number && pk.home >= 0 && pk.home <= 99 &&
+        pk.away is number && pk.away >= 0 && pk.away <= 99 &&
+        pk.winner is string && pk.winner in ["", "home", "away"];
+    }
+
+    function isValidSetPieceSide(side) {
+      return side is map &&
+        side.keys().hasOnly(["corners", "fouls", "offsides", "pkAttempts", "pkMade"]) &&
+        (!("corners" in side) || (side.corners is number && side.corners >= 0 && side.corners <= 200)) &&
+        (!("fouls" in side) || (side.fouls is number && side.fouls >= 0 && side.fouls <= 200)) &&
+        (!("offsides" in side) || (side.offsides is number && side.offsides >= 0 && side.offsides <= 200)) &&
+        (!("pkAttempts" in side) || (side.pkAttempts is number && side.pkAttempts >= 0 && side.pkAttempts <= 50)) &&
+        (!("pkMade" in side) || (side.pkMade is number && side.pkMade >= 0 && side.pkMade <= 50));
+    }
+
+    function isValidSetPieces(sp) {
+      return sp is map &&
+        sp.keys().hasOnly(["our", "opp"]) &&
+        (!("our" in sp) || isValidSetPieceSide(sp.our)) &&
+        (!("opp" in sp) || isValidSetPieceSide(sp.opp));
+    }
+
+    function isValidClockState(cs) {
+      return cs is map &&
+        cs.keys().hasOnly(["period", "periodElapsedSec"]) &&
+        (!("period" in cs) || (cs.period is string && cs.period in ["pre", "h1", "ht", "h2", "ot1", "ot2", "pk", "final"])) &&
+        (!("periodElapsedSec" in cs) || (cs.periodElapsedSec is number && cs.periodElapsedSec >= 0 && cs.periodElapsedSec <= 36000));
+    }
+
+    function isValidTeamSheet(sheet) {
+      return sheet is map &&
+        sheet.keys().hasOnly([
+          "playerCount", "formationId", "formationName", "formationSlots",
+          "lineup", "startingLineup", "absentPlayerIds",
+          "playerStats", "setPieces", "events", "clockState", "updatedAt"
+        ]) &&
+        (!("playerCount" in sheet) || (sheet.playerCount is number && sheet.playerCount >= 5 && sheet.playerCount <= 11)) &&
+        isValidOptionalString(sheet, "formationId", 0, 128) &&
+        isValidOptionalString(sheet, "formationName", 0, 100) &&
+        (!("formationSlots" in sheet) || isValidFormationSlots(sheet.formationSlots)) &&
+        (!("lineup" in sheet) || (sheet.lineup is map && sheet.lineup.size() <= 15)) &&
+        (!("startingLineup" in sheet) || (sheet.startingLineup is map && sheet.startingLineup.size() <= 15)) &&
+        (!("absentPlayerIds" in sheet) || (sheet.absentPlayerIds is list && sheet.absentPlayerIds.size() <= 60)) &&
+        (!("playerStats" in sheet) || (sheet.playerStats is map && sheet.playerStats.size() <= 60)) &&
+        (!("setPieces" in sheet) || isValidSetPieces(sheet.setPieces)) &&
+        (!("events" in sheet) || (sheet.events is list && sheet.events.size() <= 250)) &&
+        (!("clockState" in sheet) || isValidClockState(sheet.clockState)) &&
+        (!("updatedAt" in sheet) || isValidTimestampOrIso(sheet.updatedAt));
+    }
+
+    // Verifies a coach/manager update touches ONLY their own school's teamSheet key (if any)
+    function onlyMyTeamSheetModified() {
+      let oldSheets = resource.data.get("teamSheets", {});
+      let newSheets = request.resource.data.get("teamSheets", {});
+      return newSheets is map &&
+        newSheets.diff(oldSheets).affectedKeys().hasOnly([mySchoolId()]) &&
+        (!(mySchoolId() in newSheets) || isValidTeamSheet(newSheets[mySchoolId()]));
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update)
+    // ===============================================================
+
+    function isValidLeagueConfig(data) {
+      return hasOnlyAllowedFields([
+          "leagueName", "districtName", "currentSeason", "availableSeasons",
+          "defaultHalfLengthMin", "defaultOtLengthMin", "defaultPlayersOnField",
+          "pointsForWin", "pointsForTie", "pointsForLoss",
+          "createdAt", "updatedAt"
+        ]) &&
+        hasRequiredFields(["leagueName", "currentSeason"]) &&
+        data.leagueName is string &&
+        data.leagueName.size() >= 1 &&
+        data.leagueName.size() <= 150 &&
+        isValidOptionalString(data, "districtName", 0, 150) &&
+        data.currentSeason is string &&
+        data.currentSeason.size() >= 1 &&
+        data.currentSeason.size() <= 20 &&
+        (!("availableSeasons" in data) || isValidSeasonsList(data.availableSeasons)) &&
+        (!("defaultHalfLengthMin" in data) || (data.defaultHalfLengthMin is number && data.defaultHalfLengthMin >= 5 && data.defaultHalfLengthMin <= 60)) &&
+        (!("defaultOtLengthMin" in data) || (data.defaultOtLengthMin is number && data.defaultOtLengthMin >= 5 && data.defaultOtLengthMin <= 30)) &&
+        (!("defaultPlayersOnField" in data) || (data.defaultPlayersOnField is number && data.defaultPlayersOnField >= 5 && data.defaultPlayersOnField <= 11)) &&
+        (!("pointsForWin" in data) || (data.pointsForWin is number && data.pointsForWin >= 0 && data.pointsForWin <= 10)) &&
+        (!("pointsForTie" in data) || (data.pointsForTie is number && data.pointsForTie >= 0 && data.pointsForTie <= 10)) &&
+        (!("pointsForLoss" in data) || (data.pointsForLoss is number && data.pointsForLoss >= 0 && data.pointsForLoss <= 10)) &&
+        (!("createdAt" in data) || isValidTimestampOrIso(data.createdAt)) &&
+        (!("updatedAt" in data) || isValidTimestampOrIso(data.updatedAt));
+    }
+
+    function isValidTeam(data) {
+      return hasOnlyAllowedFields([
+          "name", "initials", "mascot", "primaryColor", "logoUrl",
+          "currentSeason", "active", "createdAt", "updatedAt"
+        ]) &&
+        hasRequiredFields(["name"]) &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 150 &&
+        isValidOptionalString(data, "initials", 0, 16) &&
+        isValidOptionalString(data, "mascot", 0, 100) &&
+        (!("primaryColor" in data) ||
+          (data.primaryColor is string &&
+           (data.primaryColor == "" || data.primaryColor.matches("^#[0-9A-Fa-f]{6}$")))) &&
+        (!("logoUrl" in data) || isValidLogoUrl(data.logoUrl)) &&
+        isValidOptionalString(data, "currentSeason", 0, 20) &&
+        (!("active" in data) || data.active is bool) &&
+        (!("createdAt" in data) || isValidTimestampOrIso(data.createdAt)) &&
+        (!("updatedAt" in data) || isValidTimestampOrIso(data.updatedAt));
+    }
+
+    function isValidUser(data) {
+      let isCodeSession = data.get("isAccessCodeSession", false) == true;
+      return hasOnlyAllowedFields([
+          "name", "email", "role", "schoolId", "schoolName", "divisions",
+          "inviteCode", "accessCode", "isAccessCodeSession",
+          "active", "createdBy", "createdAt", "updatedAt"
+        ]) &&
+        hasRequiredFields(["name", "role", "divisions", "active"]) &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 120 &&
+        data.role is string &&
+        data.role in ["admin", "coach", "manager"] &&
+        (!("email" in data) ||
+          (isCodeSession ? data.email == "" : isValidEmail(data.email))) &&
+        isValidOptionalString(data, "schoolId", 0, 128) &&
+        isValidOptionalString(data, "schoolName", 0, 150) &&
+        isValidDivisionsList(data.divisions) &&
+        isValidOptionalString(data, "inviteCode", 4, 32) &&
+        isValidOptionalString(data, "accessCode", 4, 32) &&
+        (!("isAccessCodeSession" in data) || data.isAccessCodeSession is bool) &&
+        (!isCodeSession || (data.role == "manager" && ("accessCode" in data))) &&
+        data.active is bool &&
+        isValidOptionalString(data, "createdBy", 0, 128) &&
+        (!("createdAt" in data) || isValidTimestampOrIso(data.createdAt)) &&
+        (!("updatedAt" in data) || isValidTimestampOrIso(data.updatedAt));
+    }
+
+    function isValidBootstrapSuperAdminCreate(uid) {
+      let d = request.resource.data;
+      return isOwner(uid) &&
+        isSuperAdminEmail() &&
+        d.role == "admin" &&
+        d.active == true &&
+        ("email" in d) &&
+        d.email.lower() == authEmail() &&
+        d.get("schoolId", "") == "" &&
+        d.get("schoolName", "") == "" &&
+        d.divisions == ["boys", "girls"] &&
+        !("inviteCode" in d) &&
+        !("accessCode" in d) &&
+        !("isAccessCodeSession" in d) &&
+        !("createdBy" in d);
+    }
+
+    function isValidInviteMatch(inv, userDoc) {
+      let invEmail = inv.get("email", "");
+      return inv.used == false &&
+        (invEmail == "" || invEmail.lower() == authEmail()) &&
+        userDoc.role == inv.role &&
+        userDoc.role in ["admin", "coach", "manager"] &&
+        userDoc.active == true &&
+        ("email" in userDoc) &&
+        userDoc.email.lower() == authEmail() &&
+        userDoc.get("schoolId", "") == inv.get("schoolId", "") &&
+        userDoc.get("schoolName", "") == inv.get("schoolName", "") &&
+        userDoc.divisions == inv.get("divisions", ["boys"]) &&
+        !("accessCode" in userDoc) &&
+        !("isAccessCodeSession" in userDoc) &&
+        !("createdBy" in userDoc);
+    }
+
+    function isValidInviteSignup(uid) {
+      let d = request.resource.data;
+      return isOwner(uid) &&
+        isEmailVerified() &&
+        ("inviteCode" in d) &&
+        d.inviteCode is string &&
+        d.inviteCode.size() >= 4 &&
+        d.inviteCode.size() <= 32 &&
+        exists(/databases/$(database)/documents/invites/$(d.inviteCode)) &&
+        isValidInviteMatch(
+          get(/databases/$(database)/documents/invites/$(d.inviteCode)).data,
+          d
+        );
+    }
+
+    function isValidManagerCodeMatch(mc, userDoc) {
+      return mc.get("active", false) == true &&
+        userDoc.role == "manager" &&
+        userDoc.get("isAccessCodeSession", false) == true &&
+        userDoc.active == true &&
+        userDoc.get("email", "") == "" &&
+        userDoc.get("schoolId", "") == mc.schoolId &&
+        userDoc.get("schoolName", "") == mc.get("schoolName", "") &&
+        userDoc.divisions == mc.get("divisions", ["boys"]) &&
+        !("inviteCode" in userDoc) &&
+        !("createdBy" in userDoc);
+    }
+
+    function isValidManagerCodeSignup(uid) {
+      let d = request.resource.data;
+      return isOwner(uid) &&
+        ("accessCode" in d) &&
+        d.accessCode is string &&
+        d.accessCode.size() >= 4 &&
+        d.accessCode.size() <= 32 &&
+        exists(managerCodePath(d.accessCode)) &&
+        isValidManagerCodeMatch(get(managerCodePath(d.accessCode)).data, d);
+    }
+
+    function isValidInvite(data, codeId) {
+      return hasOnlyAllowedFields([
+          "code", "email", "role", "schoolId", "schoolName", "divisions",
+          "used", "createdBy", "createdAt", "usedByUid", "usedByEmail", "usedAt"
+        ]) &&
+        hasRequiredFields([
+          "code", "email", "role", "schoolId", "schoolName", "divisions",
+          "used", "createdBy", "createdAt"
+        ]) &&
+        data.code is string &&
+        data.code == codeId &&
+        data.code.size() >= 4 &&
+        data.code.size() <= 32 &&
+        data.email is string &&
+        data.email.size() <= 254 &&
+        (data.email == "" || isValidEmail(data.email)) &&
+        data.role is string &&
+        data.role in ["admin", "coach", "manager"] &&
+        data.schoolId is string &&
+        data.schoolId.size() <= 128 &&
+        (data.role == "admin" ? data.schoolId == "" : data.schoolId.size() >= 1) &&
+        data.schoolName is string &&
+        data.schoolName.size() <= 150 &&
+        isValidDivisionsList(data.divisions) &&
+        data.used is bool &&
+        data.createdBy is string &&
+        data.createdBy.size() >= 1 &&
+        data.createdBy.size() <= 128 &&
+        isValidTimestampOrIso(data.createdAt) &&
+        isValidOptionalString(data, "usedByUid", 1, 128) &&
+        (!("usedByEmail" in data) ||
+          (data.usedByEmail is string && (data.usedByEmail == "" || isValidEmail(data.usedByEmail)))) &&
+        (!("usedAt" in data) || isValidTimestampOrIso(data.usedAt));
+    }
+
+    function isValidManagerCode(data, codeId) {
+      return hasOnlyAllowedFields([
+          "code", "schoolId", "schoolName", "divisions", "label",
+          "active", "createdBy", "createdAt", "updatedAt"
+        ]) &&
+        hasRequiredFields([
+          "code", "schoolId", "schoolName", "divisions", "label",
+          "active", "createdBy", "createdAt"
+        ]) &&
+        data.code is string &&
+        data.code == codeId &&
+        data.code.size() >= 4 &&
+        data.code.size() <= 32 &&
+        data.schoolId is string &&
+        data.schoolId.size() >= 1 &&
+        data.schoolId.size() <= 128 &&
+        data.schoolName is string &&
+        data.schoolName.size() <= 150 &&
+        isValidDivisionsList(data.divisions) &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 120 &&
+        data.active is bool &&
+        data.createdBy is string &&
+        data.createdBy.size() >= 1 &&
+        data.createdBy.size() <= 128 &&
+        isValidTimestampOrIso(data.createdAt) &&
+        (!("updatedAt" in data) || isValidTimestampOrIso(data.updatedAt));
+    }
+
+    function isValidPlayer(data) {
+      return hasOnlyAllowedFields([
+          "schoolId", "division", "season", "jerseyNumber",
+          "firstName", "lastName", "grade", "primaryPosition",
+          "active", "createdAt", "updatedAt"
+        ]) &&
+        hasRequiredFields([
+          "schoolId", "division", "season", "jerseyNumber",
+          "firstName", "lastName", "grade", "primaryPosition"
+        ]) &&
+        data.schoolId is string &&
+        data.schoolId.size() >= 1 &&
+        data.schoolId.size() <= 128 &&
+        data.division is string &&
+        data.division in ["boys", "girls"] &&
+        data.season is string &&
+        data.season.size() <= 20 &&
+        data.jerseyNumber is string &&
+        data.jerseyNumber.size() <= 10 &&
+        data.firstName is string &&
+        data.firstName.size() <= 80 &&
+        data.lastName is string &&
+        data.lastName.size() <= 80 &&
+        (data.firstName.size() >= 1 || data.lastName.size() >= 1) &&
+        data.grade is string &&
+        data.grade.size() <= 10 &&
+        data.primaryPosition is string &&
+        data.primaryPosition in ["GK", "DEF", "MID", "FWD"] &&
+        (!("active" in data) || data.active is bool) &&
+        (!("createdAt" in data) || isValidTimestampOrIso(data.createdAt)) &&
+        (!("updatedAt" in data) || isValidTimestampOrIso(data.updatedAt));
+    }
+
+    function isValidFormation(data) {
+      return hasOnlyAllowedFields([
+          "schoolId", "name", "playerCount", "slots", "createdAt", "updatedAt"
+        ]) &&
+        hasRequiredFields(["schoolId", "name", "playerCount", "slots"]) &&
+        data.schoolId is string &&
+        data.schoolId.size() >= 1 &&
+        data.schoolId.size() <= 128 &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 100 &&
+        data.playerCount is number &&
+        data.playerCount >= 5 &&
+        data.playerCount <= 11 &&
+        isValidFormationSlots(data.slots) &&
+        (!("createdAt" in data) || isValidTimestampOrIso(data.createdAt)) &&
+        (!("updatedAt" in data) || isValidTimestampOrIso(data.updatedAt));
+    }
+
+    function isValidMatch(data) {
+      return hasOnlyAllowedFields([
+          "season", "division", "date", "time", "fieldLocation",
+          "homeSchoolId", "homeTeamName", "awaySchoolId", "awayTeamName",
+          "isLeagueGame", "isPostSeason", "halfLengthMin", "otLengthMin",
+          "playersOnField", "status", "scores",
+          "wentToOvertime", "wentToPenalties", "penaltyShootout",
+          "teamSheets", "createdBy", "createdAt", "updatedAt"
+        ]) &&
+        hasRequiredFields([
+          "season", "division", "date", "homeSchoolId", "homeTeamName",
+          "awaySchoolId", "awayTeamName", "isLeagueGame", "isPostSeason",
+          "halfLengthMin", "otLengthMin", "playersOnField", "status",
+          "scores", "wentToOvertime", "wentToPenalties", "penaltyShootout",
+          "teamSheets"
+        ]) &&
+        data.season is string &&
+        data.season.size() <= 20 &&
+        data.division is string &&
+        data.division in ["boys", "girls"] &&
+        data.date is string &&
+        data.date.size() >= 4 &&
+        data.date.size() <= 40 &&
+        isValidOptionalString(data, "time", 0, 20) &&
+        isValidOptionalString(data, "fieldLocation", 0, 150) &&
+        data.homeSchoolId is string &&
+        data.homeSchoolId.size() <= 128 &&
+        data.homeTeamName is string &&
+        data.homeTeamName.size() >= 1 &&
+        data.homeTeamName.size() <= 150 &&
+        data.awaySchoolId is string &&
+        data.awaySchoolId.size() <= 128 &&
+        data.awayTeamName is string &&
+        data.awayTeamName.size() >= 1 &&
+        data.awayTeamName.size() <= 150 &&
+        (data.homeSchoolId == "" || data.homeSchoolId != data.awaySchoolId) &&
+        data.isLeagueGame is bool &&
+        data.isPostSeason is bool &&
+        data.halfLengthMin is number &&
+        data.halfLengthMin >= 5 &&
+        data.halfLengthMin <= 60 &&
+        data.otLengthMin is number &&
+        data.otLengthMin >= 5 &&
+        data.otLengthMin <= 30 &&
+        data.playersOnField is number &&
+        data.playersOnField >= 5 &&
+        data.playersOnField <= 11 &&
+        data.status is string &&
+        data.status in ["scheduled", "live", "final"] &&
+        isValidMatchScores(data.scores) &&
+        data.wentToOvertime is bool &&
+        data.wentToPenalties is bool &&
+        isValidPenaltyShootout(data.penaltyShootout) &&
+        data.teamSheets is map &&
+        data.teamSheets.size() <= 4 &&
+        (!(data.homeSchoolId != "" && data.homeSchoolId in data.teamSheets) ||
+          isValidTeamSheet(data.teamSheets[data.homeSchoolId])) &&
+        (!(data.awaySchoolId != "" && data.awaySchoolId in data.teamSheets) ||
+          isValidTeamSheet(data.teamSheets[data.awaySchoolId])) &&
+        isValidOptionalString(data, "createdBy", 0, 128) &&
+        (!("createdAt" in data) || isValidTimestampOrIso(data.createdAt)) &&
+        (!("updatedAt" in data) || isValidTimestampOrIso(data.updatedAt));
+    }
+
+    function isValidFeedback(data) {
+      return hasOnlyAllowedFields([
+          "category", "subject", "message", "userId", "userName",
+          "userRole", "schoolId", "status", "createdAt", "resolvedAt"
+        ]) &&
+        hasRequiredFields(["category", "message", "status", "createdAt"]) &&
+        data.category is string &&
+        data.category in ["question", "help", "bug", "suggestion"] &&
+        isValidOptionalString(data, "subject", 0, 200) &&
+        data.message is string &&
+        data.message.size() >= 1 &&
+        data.message.size() <= 5000 &&
+        (!("userId" in data) || data.userId == null ||
+          (data.userId is string && data.userId.size() <= 128)) &&
+        isValidOptionalString(data, "userName", 0, 120) &&
+        (!("userRole" in data) ||
+          (data.userRole is string && data.userRole in ["admin", "coach", "manager", "public"])) &&
+        isValidOptionalString(data, "schoolId", 0, 128) &&
+        data.status is string &&
+        data.status in ["open", "resolved"] &&
+        isValidTimestampOrIso(data.createdAt) &&
+        (!("resolvedAt" in data) || data.resolvedAt == null || isValidTimestampOrIso(data.resolvedAt));
+    }
+
+    // ===============================================================
+    // 1. league/config — Public League Settings & Scoring Rules
+    // ===============================================================
+    match /league/config {
+      // Explicitly public read for league branding, active season, and points rules
+      allow read: if true;
+
+      allow create: if isActiveAdmin() &&
+        isValidLeagueConfig(request.resource.data);
+
+      allow update: if isActiveAdmin() &&
+        isValidLeagueConfig(request.resource.data) &&
+        isImmutableOnceSet("createdAt");
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 2. teams/{schoolId} — District Schools (Public Branding Read)
+    // ===============================================================
+    match /teams/{schoolId} {
+      // Explicitly public read for standings, branding colors, logos, and team links
+      allow read: if true;
+
+      allow create: if isActiveAdmin() &&
+        isValidTeam(request.resource.data);
+
+      allow update: if isValidTeam(request.resource.data) &&
+        (
+          isActiveAdmin() ||
+          (isActiveCoach() &&
+            isMySchool(schoolId) &&
+            request.resource.data.get("active", true) == resource.data.get("active", true))
+        );
+
+      allow delete: if isActiveAdmin();
+    }
+
+    // ===============================================================
+    // 3. users/{uid} — Staff Accounts (Contains PII — Never Public)
+    // ===============================================================
+    match /users/{uid} {
+      // Owner can always get their own doc (even if active == false) so client detects revocation
+      allow get: if isOwner(uid) || isActiveAdmin();
+      allow list: if isActiveAdmin();
+
+      allow create: if isValidUser(request.resource.data) &&
+        hasRequiredFields(["name", "email", "role", "divisions", "active"]) &&
+        uidUnchanged() &&
+        (
+          // a) Active admin creating staff
+          (isActiveAdmin() &&
+            (!("createdBy" in request.resource.data) || request.resource.data.createdBy == request.auth.uid)) ||
+          // b) Verified bootstrap Super Admin creating their own admin doc
+          isValidBootstrapSuperAdminCreate(uid) ||
+          // c) Valid single-use invite redemption
+          isValidInviteSignup(uid) ||
+          // d) Valid Sideline Manager Access Code redemption
+          isValidManagerCodeSignup(uid)
+        );
+
+      allow update: if isValidUser(request.resource.data) &&
+        uidNotModified() &&
+        isImmutableOnceSet("email") &&
+        isImmutableOnceSet("inviteCode") &&
+        isImmutableOnceSet("accessCode") &&
+        isImmutableOnceSet("isAccessCodeSession") &&
+        isImmutableOnceSet("createdAt") &&
+        isImmutableOnceSet("createdBy") &&
+        (
+          // Active admin management (prevent admin self-demotion or self-deactivation)
+          (isActiveAdmin() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              "active", "role", "schoolId", "schoolName", "divisions", "name", "updatedAt"
+            ]) &&
+            !(isOwner(uid) && (
+              request.resource.data.role != resource.data.role ||
+              request.resource.data.get("active", true) == false
+            ))) ||
+          // Active staff updating only their own display name
+          (isActiveStaff() &&
+            isOwner(uid) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              "name", "updatedAt"
+            ]))
+        );
+
+      allow delete: if isActiveAdmin() && uid != request.auth.uid;
+    }
+
+    // ===============================================================
+    // 4. invites/{code} — Single-Use Staff & Coach/Manager Invites
+    // ===============================================================
+    match /invites/{code} {
+      // Public exact-code lookup on Login screen; listing restricted to admin or coach's own school
+      allow get: if true;
+      allow list: if isActiveAdmin() ||
+        (isActiveCoach() && isMySchool(resource.data.schoolId));
+
+      allow create: if isValidInvite(request.resource.data, code) &&
+        request.resource.data.used == false &&
+        !("usedByUid" in request.resource.data) &&
+        !("usedByEmail" in request.resource.data) &&
+        !("usedAt" in request.resource.data) &&
+        request.resource.data.createdBy == request.auth.uid &&
+        (
+          isActiveAdmin() ||
+          (isActiveCoach() &&
+            request.resource.data.role in ["coach", "manager"] &&
+            isMySchool(request.resource.data.schoolId) &&
+            hasAllDivisionsAccess(request.resource.data.divisions))
+        );
+
+      allow update: if isValidInvite(request.resource.data, code) &&
+        areImmutableFieldsUnchanged([
+          "code", "email", "role", "schoolId", "schoolName", "divisions",
+          "createdBy", "createdAt"
+        ]) &&
+        (
+          isActiveAdmin() ||
+          // Single-use redemption immediately after creating users/{uid}
+          (isAuthenticated() &&
+            isEmailVerified() &&
+            resource.data.used == false &&
+            request.resource.data.used == true &&
+            ("usedByUid" in request.resource.data) &&
+            ("usedByEmail" in request.resource.data) &&
+            ("usedAt" in request.resource.data) &&
+            request.resource.data.usedByUid == request.auth.uid &&
+            request.resource.data.usedByEmail.lower() == authEmail() &&
+            (resource.data.email == "" || resource.data.email.lower() == authEmail()) &&
+            userDocExists() &&
+            userData().get("inviteCode", "") == code &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              "used", "usedByUid", "usedByEmail", "usedAt"
+            ]))
+        );
+
+      allow delete: if isActiveAdmin() ||
+        (isActiveCoach() && isMySchool(resource.data.schoolId));
+    }
+
+    // ===============================================================
+    // 5. managerCodes/{code} — Sideline Manager Access Codes
+    // ===============================================================
+    match /managerCodes/{code} {
+      // Public exact-code lookup on Manager Code sign-in; listing restricted to admin or coach's own school
+      allow get: if true;
+      allow list: if isActiveAdmin() ||
+        (isActiveCoach() && isMySchool(resource.data.schoolId));
+
+      allow create: if isValidManagerCode(request.resource.data, code) &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.active == true &&
+        (
+          isActiveAdmin() ||
+          (isActiveCoach() &&
+            isMySchool(request.resource.data.schoolId) &&
+            hasAllDivisionsAccess(request.resource.data.divisions))
+        );
+
+      allow update: if isValidManagerCode(request.resource.data, code) &&
+        areImmutableFieldsUnchanged(["code", "schoolId", "createdBy", "createdAt"]) &&
+        (
+          isActiveAdmin() ||
+          (isActiveCoach() &&
+            isMySchool(resource.data.schoolId) &&
+            (request.resource.data.divisions == resource.data.divisions ||
+             hasAllDivisionsAccess(request.resource.data.divisions)))
+        );
+
+      allow delete: if isActiveAdmin() ||
+        (isActiveCoach() && isMySchool(resource.data.schoolId));
+    }
+
+    // ===============================================================
+    // 6. players/{playerId} — Private Team Rosters (NEVER Public)
+    // ===============================================================
+    match /players/{playerId} {
+      allow read: if isActiveAdmin() ||
+        ((isActiveCoach() || isActiveManager()) && isMySchool(resource.data.schoolId));
+
+      allow create: if isValidPlayer(request.resource.data) &&
+        (
+          isActiveAdmin() ||
+          (isActiveCoach() &&
+            isMySchool(request.resource.data.schoolId) &&
+            hasDivisionAccess(request.resource.data.division))
+        );
+
+      allow update: if isValidPlayer(request.resource.data) &&
+        areImmutableFieldsUnchanged(["schoolId"]) &&
+        isImmutableOnceSet("createdAt") &&
+        (
+          isActiveAdmin() ||
+          (isActiveCoach() &&
+            isMySchool(resource.data.schoolId) &&
+            hasDivisionAccess(resource.data.division) &&
+            hasDivisionAccess(request.resource.data.division))
+        );
+
+      allow delete: if isActiveAdmin() ||
+        (isActiveCoach() &&
+          isMySchool(resource.data.schoolId) &&
+          hasDivisionAccess(resource.data.division));
+    }
+
+    // ===============================================================
+    // 7. formations/{formationId} — Custom Team Formations
+    // ===============================================================
+    match /formations/{formationId} {
+      allow read: if isActiveAdmin() ||
+        ((isActiveCoach() || isActiveManager()) && isMySchool(resource.data.schoolId));
+
+      allow create: if isValidFormation(request.resource.data) &&
+        (
+          isActiveAdmin() ||
+          ((isActiveCoach() || isActiveManager()) && isMySchool(request.resource.data.schoolId))
+        );
+
+      allow update: if isValidFormation(request.resource.data) &&
+        areImmutableFieldsUnchanged(["schoolId"]) &&
+        (
+          isActiveAdmin() ||
+          ((isActiveCoach() || isActiveManager()) && isMySchool(resource.data.schoolId))
+        );
+
+      allow delete: if isActiveAdmin() ||
+        ((isActiveCoach() || isActiveManager()) && isMySchool(resource.data.schoolId));
+    }
+
+    // ===============================================================
+    // 8. matches/{matchId} — Schedule, Scores & Live Team Sheets
+    // ===============================================================
+    match /matches/{matchId} {
+      // Explicitly public read for standings, schedules, box scores, and league records
+      allow read: if true;
+
+      allow create: if isValidMatch(request.resource.data) &&
+        (!("createdBy" in request.resource.data) ||
+          request.resource.data.createdBy == "" ||
+          request.resource.data.createdBy == request.auth.uid) &&
+        (
+          isActiveAdmin() ||
+          (isActiveCoach() &&
+            matchInvolvesMySchool(request.resource.data) &&
+            hasDivisionAccess(request.resource.data.division) &&
+            request.resource.data.teamSheets.keys().hasOnly([mySchoolId()]))
+        );
+
+      allow update: if isValidMatch(request.resource.data) &&
+        isImmutableOnceSet("createdAt") &&
+        isImmutableOnceSet("createdBy") &&
+        (
+          // Active admin: full match update
+          isActiveAdmin() ||
+          // Active coach: scores, status, OT/PK, schedule metadata & own teamSheets[mySchoolId()] only
+          (isActiveCoach() &&
+            matchInvolvesMySchool(resource.data) &&
+            matchInvolvesMySchool(request.resource.data) &&
+            hasDivisionAccess(resource.data.division) &&
+            areImmutableFieldsUnchanged(["season", "division"]) &&
+            onlyMyTeamSheetModified()) ||
+          // Active manager: scoreboard/status/OT/PK & own teamSheets[mySchoolId()] only
+          (isActiveManager() &&
+            matchInvolvesMySchool(resource.data) &&
+            hasDivisionAccess(resource.data.division) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              "scores", "status", "wentToOvertime", "wentToPenalties",
+              "penaltyShootout", "teamSheets", "updatedAt"
+            ]) &&
+            onlyMyTeamSheetModified())
+        );
+
+      allow delete: if isActiveAdmin() ||
+        (isActiveCoach() &&
+          matchInvolvesMySchool(resource.data) &&
+          hasDivisionAccess(resource.data.division));
+    }
+
+    // ===============================================================
+    // 9. feedback/{feedbackId} — Staff Help & Feature/Bug Reports
+    // ===============================================================
+    match /feedback/{feedbackId} {
+      allow read: if isActiveAdmin();
+
+      allow create: if isActiveStaff() &&
+        isValidFeedback(request.resource.data) &&
+        request.resource.data.status == "open" &&
+        request.resource.data.get("userId", null) == request.auth.uid &&
+        !("resolvedAt" in request.resource.data);
+
+      allow update: if isActiveAdmin() &&
+        isValidFeedback(request.resource.data) &&
+        areImmutableFieldsUnchanged([
+          "category", "subject", "message", "userId",
+          "userName", "userRole", "schoolId", "createdAt"
+        ]) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "status", "resolvedAt"
+        ]);
+
+      allow delete: if isActiveAdmin();
+    }
+
+    // ===============================================================
+    // Default Deny — Explicitly block all other paths
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

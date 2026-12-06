@@ -1,0 +1,662 @@
+import { useEffect, useState } from "react";
+import { TEAM_COLOR_PALETTE, formatDivisionLabel } from "../lib/constants";
+import {
+  createInvite,
+  deleteFeedbackItem,
+  deleteInvite,
+  deleteSchool,
+  saveLeagueConfig,
+  saveSchool,
+  subscribeFeedback,
+  subscribeInvites,
+  subscribeUsers,
+  updateFeedbackStatus,
+  updateUserProfile,
+} from "../lib/dataStore";
+import { buildGmailInviteDraftUrl, sendInviteEmail } from "../lib/inviteEmail";
+
+export default function LeagueAdminPanel({
+  currentUser,
+  league,
+  schools = [],
+}) {
+  const [users, setUsers] = useState([]);
+  const [invites, setInvites] = useState([]);
+  const [feedback, setFeedback] = useState([]);
+
+  // League settings draft
+  const [leagueName, setLeagueName] = useState(league?.leagueName || "Menifee District Soccer League");
+  const [districtName, setDistrictName] = useState(league?.districtName || "Menifee Union School District");
+  const [currentSeason, setCurrentSeason] = useState(league?.currentSeason || "2026-27");
+  const [defaultHalfLengthMin, setDefaultHalfLengthMin] = useState(league?.defaultHalfLengthMin || 30);
+  const [defaultOtLengthMin, setDefaultOtLengthMin] = useState(league?.defaultOtLengthMin || 10);
+  const [defaultPlayersOnField, setDefaultPlayersOnField] = useState(league?.defaultPlayersOnField || 11);
+
+  // Add School form
+  const [newSchoolName, setNewSchoolName] = useState("");
+  const [newSchoolInitials, setNewSchoolInitials] = useState("");
+  const [newSchoolMascot, setNewSchoolMascot] = useState("");
+  const [newSchoolColor, setNewSchoolColor] = useState("#0D9488");
+
+  // Invite form
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("coach");
+  const [inviteSchoolId, setInviteSchoolId] = useState("");
+  const [inviteDivisions, setInviteDivisions] = useState(["boys"]);
+
+  const [statusMsg, setStatusMsg] = useState("");
+  const [gmailDraftUrl, setGmailDraftUrl] = useState("");
+
+  useEffect(() => {
+    if (league) {
+      setLeagueName(league.leagueName || "");
+      setDistrictName(league.districtName || "");
+      setCurrentSeason(league.currentSeason || "2026-27");
+      setDefaultHalfLengthMin(league.defaultHalfLengthMin || 30);
+      setDefaultOtLengthMin(league.defaultOtLengthMin || 10);
+      setDefaultPlayersOnField(league.defaultPlayersOnField || 11);
+    }
+  }, [league]);
+
+  useEffect(() => {
+    const u1 = subscribeUsers(setUsers);
+    const u2 = subscribeInvites("", setInvites);
+    const u3 = subscribeFeedback(setFeedback);
+    return () => {
+      u1?.();
+      u2?.();
+      u3?.();
+    };
+  }, []);
+
+  function flash(msg) {
+    setStatusMsg(msg);
+    setTimeout(() => setStatusMsg(""), 4000);
+  }
+
+  async function handleSaveLeague(e) {
+    e.preventDefault();
+    const seasons = Array.from(
+      new Set([...(league?.availableSeasons || []), currentSeason.trim()].filter(Boolean))
+    );
+    await saveLeagueConfig({
+      leagueName: leagueName.trim(),
+      districtName: districtName.trim(),
+      currentSeason: currentSeason.trim(),
+      availableSeasons: seasons,
+      defaultHalfLengthMin: Number(defaultHalfLengthMin) || 30,
+      defaultOtLengthMin: Number(defaultOtLengthMin) || 10,
+      defaultPlayersOnField: Number(defaultPlayersOnField) || 11,
+    });
+    flash("League settings updated!");
+  }
+
+  async function handleAddSchool(e) {
+    e.preventDefault();
+    if (!newSchoolName.trim()) return;
+    await saveSchool(null, {
+      name: newSchoolName.trim(),
+      initials: newSchoolInitials.trim().toUpperCase() || newSchoolName.trim().slice(0, 2).toUpperCase(),
+      mascot: newSchoolMascot.trim(),
+      primaryColor: newSchoolColor,
+      logoUrl: "",
+      currentSeason,
+    });
+    setNewSchoolName("");
+    setNewSchoolInitials("");
+    setNewSchoolMascot("");
+    flash(`Added school ${newSchoolName.trim()} to the league!`);
+  }
+
+  function toggleInviteDivision(div) {
+    setInviteDivisions((prev) =>
+      prev.includes(div) ? (prev.length === 1 ? prev : prev.filter((d) => d !== div)) : [...prev, div]
+    );
+  }
+
+  async function handleCreateAdminInvite(e) {
+    e.preventDefault();
+    const school = schools.find((s) => s.id === inviteSchoolId);
+    const inv = await createInvite({
+      email: inviteEmail,
+      role: inviteRole,
+      schoolId: inviteRole === "admin" ? "" : inviteSchoolId,
+      schoolName: inviteRole === "admin" ? "" : school?.name || "",
+      divisions: inviteRole === "admin" ? ["boys", "girls"] : inviteDivisions,
+      createdBy: currentUser?.id || "",
+    });
+    const link = `${window.location.origin}/?invite=${inv.code}`;
+    navigator.clipboard?.writeText(link).catch(() => {});
+
+    setGmailDraftUrl("");
+    if (inviteEmail.trim()) {
+      const mailRes = await sendInviteEmail({
+        to: inviteEmail.trim(),
+        code: inv.code,
+        role: inviteRole,
+        schoolName: school?.name || "",
+        leagueName: league?.leagueName || "District Soccer League",
+        divisions: inviteDivisions,
+        inviteUrl: link,
+      });
+      if (mailRes.ok) {
+        flash(`Invite ${inv.code} emailed via Resend to ${inviteEmail.trim()} & link copied!`);
+      } else {
+        setGmailDraftUrl(mailRes.gmailComposeUrl || "");
+        flash(
+          `Invite ${inv.code} created & link copied! (${mailRes.error || "Configure RESEND_API_KEY in Vercel or open Gmail draft."})`
+        );
+      }
+    } else {
+      flash(`Invite ${inv.code} created & link copied to clipboard!`);
+    }
+    setInviteEmail("");
+  }
+
+  async function handleToggleUserDivision(userObj, div) {
+    const current = Array.isArray(userObj.divisions) && userObj.divisions.length ? userObj.divisions : ["boys"];
+    const next = current.includes(div)
+      ? current.length === 1
+        ? current
+        : current.filter((d) => d !== div)
+      : [...current, div];
+    await updateUserProfile(userObj.id, { divisions: next });
+    flash(`Updated divisions for ${userObj.name}.`);
+  }
+
+  const takenColors = new Set(schools.map((s) => (s.primaryColor || "").toUpperCase()));
+  const openFeedbackCount = feedback.filter((f) => f.status !== "resolved").length;
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-6 space-y-6">
+      <div className="rounded-2xl bg-slate-900 text-white p-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+            District League Administration
+          </p>
+          <h2 className="text-xl font-extrabold">{league?.leagueName || "District Soccer League"}</h2>
+        </div>
+        <div className="flex flex-wrap gap-3 text-xs font-bold">
+          <span className="rounded-xl bg-white/10 px-3 py-1.5">{schools.length} Schools</span>
+          <span className="rounded-xl bg-white/10 px-3 py-1.5">{users.length} Staff Accounts</span>
+          <span className="rounded-xl bg-amber-500/20 text-amber-200 px-3 py-1.5">
+            {openFeedbackCount} Open Feedback
+          </span>
+        </div>
+      </div>
+
+      {statusMsg && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+          <span>✓ {statusMsg}</span>
+          {gmailDraftUrl && (
+            <a
+              href={gmailDraftUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1 text-xs font-bold"
+            >
+              📧 Open Gmail Draft →
+            </a>
+          )}
+        </div>
+      )}
+
+      {/* 1. League Settings */}
+      <form
+        onSubmit={handleSaveLeague}
+        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
+      >
+        <h3 className="text-base font-extrabold text-slate-900">⚙️ League &amp; Season Settings</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">League Name</label>
+            <input
+              type="text"
+              required
+              value={leagueName}
+              onChange={(e) => setLeagueName(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">District Name</label>
+            <input
+              type="text"
+              value={districtName}
+              onChange={(e) => setDistrictName(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">Active Season</label>
+            <input
+              type="text"
+              required
+              value={currentSeason}
+              onChange={(e) => setCurrentSeason(e.target.value)}
+              placeholder="e.g. 2026-27"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">Default Half (min)</label>
+            <input
+              type="number"
+              min={5}
+              max={60}
+              value={defaultHalfLengthMin}
+              onChange={(e) => setDefaultHalfLengthMin(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">Default OT Period (min)</label>
+            <input
+              type="number"
+              min={5}
+              max={30}
+              value={defaultOtLengthMin}
+              onChange={(e) => setDefaultOtLengthMin(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1">Default Field Size</label>
+            <select
+              value={defaultPlayersOnField}
+              onChange={(e) => setDefaultPlayersOnField(Number(e.target.value))}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold"
+            >
+              <option value={11}>11v11</option>
+              <option value={9}>9v9</option>
+              <option value={7}>7v7</option>
+            </select>
+          </div>
+          <button
+            type="submit"
+            className="rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2.5 px-4 text-sm"
+          >
+            Save League Config
+          </button>
+        </div>
+      </form>
+
+      {/* 2. Schools Directory */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        <h3 className="text-base font-extrabold text-slate-900">🏫 District Schools ({schools.length})</h3>
+        <form
+          onSubmit={handleAddSchool}
+          className="grid grid-cols-1 sm:grid-cols-5 gap-3 rounded-xl bg-slate-50 border border-slate-200 p-3.5 items-end"
+        >
+          <div className="sm:col-span-2">
+            <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">School Name</label>
+            <input
+              type="text"
+              required
+              value={newSchoolName}
+              onChange={(e) => setNewSchoolName(e.target.value)}
+              placeholder="e.g. Kathryn Newport Middle School"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Initials</label>
+            <input
+              type="text"
+              maxLength={5}
+              value={newSchoolInitials}
+              onChange={(e) => setNewSchoolInitials(e.target.value.toUpperCase())}
+              placeholder="KN"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm uppercase"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Mascot</label>
+            <input
+              type="text"
+              value={newSchoolMascot}
+              onChange={(e) => setNewSchoolMascot(e.target.value)}
+              placeholder="Knights"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+            />
+          </div>
+          <button
+            type="submit"
+            className="rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 px-4 text-sm"
+          >
+            + Add School
+          </button>
+
+          <div className="sm:col-span-5 flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[11px] font-bold text-slate-500 mr-1">Color:</span>
+            {TEAM_COLOR_PALETTE.map((c) => {
+              const taken = takenColors.has(c.hex.toUpperCase());
+              return (
+                <button
+                  key={c.hex}
+                  type="button"
+                  disabled={taken}
+                  onClick={() => setNewSchoolColor(c.hex)}
+                  title={taken ? `${c.name} (in use)` : c.name}
+                  className={`h-6 w-6 rounded-md border ${
+                    newSchoolColor.toUpperCase() === c.hex.toUpperCase()
+                      ? "border-slate-950 ring-2 ring-emerald-500 scale-110"
+                      : taken
+                      ? "opacity-20 cursor-not-allowed"
+                      : "border-white"
+                  }`}
+                  style={{ backgroundColor: c.hex }}
+                />
+              );
+            })}
+          </div>
+        </form>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {schools.map((s) => (
+            <div
+              key={s.id}
+              className="rounded-xl border border-slate-200 p-3.5 flex items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="h-9 w-9 shrink-0 rounded-lg text-white font-black text-xs flex items-center justify-center"
+                  style={{ backgroundColor: s.primaryColor || "#14532d" }}
+                >
+                  {s.initials || s.name.slice(0, 2).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <div className="font-bold text-sm text-slate-900 truncate">{s.name}</div>
+                  <div className="text-xs text-slate-500 truncate">{s.mascot || "Boys & Girls"}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Remove ${s.name}?`)) deleteSchool(s.id);
+                }}
+                className="text-xs font-semibold text-red-600 hover:underline shrink-0"
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 3. Coaches, Managers & Invites */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-5">
+        <h3 className="text-base font-extrabold text-slate-900">👥 Coaches, Managers &amp; Invites</h3>
+
+        <form
+          onSubmit={handleCreateAdminInvite}
+          className="rounded-xl bg-slate-50 border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+        >
+          <div>
+            <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Email (optional)</label>
+            <input
+              type="email"
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              placeholder="coach@district.edu"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Role</label>
+            <select
+              value={inviteRole}
+              onChange={(e) => setInviteRole(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"
+            >
+              <option value="coach">Coach</option>
+              <option value="manager">Manager</option>
+              <option value="admin">League Admin</option>
+            </select>
+          </div>
+          {inviteRole !== "admin" && (
+            <>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">School</label>
+                <select
+                  required
+                  value={inviteSchoolId}
+                  onChange={(e) => setInviteSchoolId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="">Select school...</option>
+                  {schools.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Team(s)</label>
+                <div className="flex items-center gap-3 py-2 text-xs font-bold text-slate-700">
+                  {["boys", "girls"].map((d) => (
+                    <label key={d} className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={inviteDivisions.includes(d)}
+                        onChange={() => toggleInviteDivision(d)}
+                      />
+                      {formatDivisionLabel(d)}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+          <button
+            type="submit"
+            className="rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2 px-4 text-sm"
+          >
+            Create Invite
+          </button>
+        </form>
+
+        {/* Users Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-left text-xs font-bold uppercase text-slate-500">
+                <th className="py-2.5 pr-3">Name &amp; Email</th>
+                <th className="py-2.5 pr-3">Role</th>
+                <th className="py-2.5 pr-3">School</th>
+                <th className="py-2.5 pr-3">Boys / Girls Access</th>
+                <th className="py-2.5 text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {users.map((u) => (
+                <tr key={u.id}>
+                  <td className="py-2.5 pr-3">
+                    <div className="font-bold text-slate-900">{u.name}</div>
+                    <div className="text-xs text-slate-500">{u.email || "Sideline Access Code"}</div>
+                  </td>
+                  <td className="py-2.5 pr-3">
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold uppercase text-slate-700">
+                      {u.role}
+                    </span>
+                  </td>
+                  <td className="py-2.5 pr-3">
+                    {u.role === "admin" ? (
+                      <span className="text-xs text-slate-500">All District Schools</span>
+                    ) : (
+                      <select
+                        value={u.schoolId || ""}
+                        onChange={(e) => {
+                          const s = schools.find((x) => x.id === e.target.value);
+                          updateUserProfile(u.id, {
+                            schoolId: e.target.value,
+                            schoolName: s?.name || "",
+                          });
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                      >
+                        <option value="">Unassigned</option>
+                        {schools.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </td>
+                  <td className="py-2.5 pr-3">
+                    {u.role === "admin" ? (
+                      <span className="text-xs font-semibold text-emerald-700">Both Divisions</span>
+                    ) : (
+                      <div className="flex items-center gap-3 text-xs font-bold">
+                        {["boys", "girls"].map((div) => (
+                          <label key={div} className="inline-flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={(u.divisions || []).includes(div)}
+                              onChange={() => handleToggleUserDivision(u, div)}
+                            />
+                            {formatDivisionLabel(div)}
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-2.5 text-right">
+                    {u.id !== currentUser?.id ? (
+                      <button
+                        type="button"
+                        onClick={() => updateUserProfile(u.id, { active: u.active === false })}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                          u.active !== false
+                            ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                            : "bg-slate-200 text-slate-600 hover:bg-slate-300"
+                        }`}
+                      >
+                        {u.active !== false ? "Active" : "Inactive"}
+                      </button>
+                    ) : (
+                      <span className="text-xs font-bold text-slate-400">You</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Active Invites */}
+        {invites.length > 0 && (
+          <div className="pt-3 border-t border-slate-100 space-y-2">
+            <h4 className="text-xs font-bold uppercase text-slate-500">Recent Invites</h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {invites.map((inv) => (
+                <div
+                  key={inv.code}
+                  className="rounded-xl border border-slate-200 px-3 py-2 flex items-center justify-between text-xs"
+                >
+                  <div>
+                    <span className="font-mono font-bold text-slate-900">{inv.code}</span>{" "}
+                    <span className="uppercase text-slate-500 font-bold">({inv.role})</span>
+                    <div className="text-slate-500">
+                      {inv.schoolName || "District"} · {(inv.divisions || []).map(formatDivisionLabel).join(" & ")}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {!inv.used && (
+                      <>
+                        <a
+                          href={buildGmailInviteDraftUrl({
+                            to: inv.email || "",
+                            code: inv.code,
+                            role: inv.role,
+                            schoolName: inv.schoolName || "",
+                            divisions: inv.divisions || [],
+                            inviteUrl: `${window.location.origin}/?invite=${inv.code}`,
+                          })}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-bold text-sky-700 hover:underline"
+                        >
+                          Gmail
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(`${window.location.origin}/?invite=${inv.code}`).catch(() => {});
+                            flash(`Copied invite link ${inv.code}`);
+                          }}
+                          className="font-bold text-emerald-700 hover:underline"
+                        >
+                          Copy Link
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => deleteInvite(inv.code)}
+                      className="font-semibold text-red-600 hover:underline"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 4. Feedback Inbox */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
+        <h3 className="text-base font-extrabold text-slate-900">
+          📥 Coach &amp; Manager Feedback Inbox ({openFeedbackCount} Open)
+        </h3>
+        {feedback.length === 0 ? (
+          <p className="text-xs text-slate-400">No feedback or bug reports submitted yet.</p>
+        ) : (
+          <div className="space-y-2">
+            {feedback.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 font-bold uppercase text-[10px]">
+                      {item.category}
+                    </span>
+                    <span className="font-bold text-slate-900">{item.subject || "Feedback"}</span>
+                    <span className="text-slate-500">by {item.userName || "User"}</span>
+                  </div>
+                  <p className="text-slate-600 mt-1">{item.message}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateFeedbackStatus(item.id, item.status === "resolved" ? "open" : "resolved")
+                    }
+                    className="rounded-lg border border-slate-300 px-2.5 py-1 font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    {item.status === "resolved" ? "Reopen" : "Mark Resolved"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteFeedbackItem(item.id)}
+                    className="text-red-600 font-semibold hover:underline"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
