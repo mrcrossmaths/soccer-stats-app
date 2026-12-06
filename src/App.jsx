@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { getRedirectResult, onAuthStateChanged, signOut } from "firebase/auth";
 import { doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
-import { auth, clearOfflineFirestoreCache, db } from "./lib/firebase";
+import { auth, checkPendingCloudSync, clearOfflineFirestoreCache, db } from "./lib/firebase";
 import {
   clearAllLocalMatchDrafts,
+  getSyncStatusSnapshot,
   isDemoMode,
   redeemInvite,
   subscribeCustomFormations,
@@ -95,6 +96,8 @@ export default function App() {
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [liveMatchUnfinished, setLiveMatchUnfinished] = useState(false);
   const [pendingLeaveAction, setPendingLeaveAction] = useState(null);
+  const [signOutSyncWarning, setSignOutSyncWarning] = useState(null); // null | { reason: "offline" | "pending_writes" }
+  const [checkingSignOutSync, setCheckingSignOutSync] = useState(false);
 
   // Sync /privacy route with browser back/forward navigation
   useEffect(() => {
@@ -339,6 +342,7 @@ export default function App() {
   }
 
   async function executeSignOut() {
+    setSignOutSyncWarning(null);
     setMobileMenuOpen(false);
     setActiveMatchId("");
     setBoxScoreMatchId("");
@@ -367,9 +371,30 @@ export default function App() {
     }
   }
 
+  async function attemptGuardedSignOut() {
+    if (isDemoMode) {
+      await executeSignOut();
+      return;
+    }
+    setCheckingSignOutSync(true);
+    try {
+      const snap = getSyncStatusSnapshot();
+      const syncRes = await checkPendingCloudSync(3000);
+      if (!syncRes.synced || !snap.isOnline || snap.pendingWrites > 0) {
+        setSignOutSyncWarning({
+          reason: !snap.isOnline || syncRes.reason === "offline" ? "offline" : "pending_writes",
+        });
+        return;
+      }
+      await executeSignOut();
+    } finally {
+      setCheckingSignOutSync(false);
+    }
+  }
+
   function handleSignOut() {
     guardLivePitchExit(() => {
-      executeSignOut();
+      attemptGuardedSignOut();
     });
   }
 
@@ -896,6 +921,93 @@ export default function App() {
                 >
                   Leave Live Pitch
                 </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Unsynced Offline Data Sign-Out Guard Modal */}
+      {signOutSyncWarning && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4"
+          onClick={() => setSignOutSyncWarning(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-amber-600 px-5 py-4 text-white flex items-center justify-between">
+              <div>
+                <p className="text-xs font-bold uppercase text-amber-100">
+                  Unsynced Offline Data Guard
+                </p>
+                <h3 className="text-base font-extrabold">
+                  ⚠️ Unsynced Game Data Detected
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSignOutSyncWarning(null)}
+                className="text-white/80 hover:text-white text-2xl font-bold px-2"
+              >
+                ×
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-sm text-slate-700 leading-relaxed">
+                {signOutSyncWarning.reason === "offline" ? (
+                  <>
+                    This device is currently <strong>offline</strong>. Because
+                    signing out clears the device&apos;s local offline cache for
+                    student privacy, signing out now would{" "}
+                    <strong className="text-rose-700">
+                      permanently discard any unsynced match stats
+                    </strong>
+                    .
+                  </>
+                ) : (
+                  <>
+                    Some match changes are still{" "}
+                    <strong>waiting to sync to the cloud</strong>. Signing out
+                    clears the local offline cache for student privacy, which
+                    would{" "}
+                    <strong className="text-rose-700">
+                      permanently discard unsynced changes
+                    </strong>
+                    .
+                  </>
+                )}
+              </p>
+              <p className="text-xs text-slate-500">
+                Reconnect to Wi-Fi or cellular and stay signed in until the top
+                badge says <strong>Online &amp; Synced</strong>, then sign out
+                safely.
+              </p>
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSignOutSyncWarning(null)}
+                  className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 text-xs font-extrabold"
+                >
+                  Stay Signed In &amp; Wait for Sync (Recommended)
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={checkingSignOutSync}
+                    onClick={() => attemptGuardedSignOut()}
+                    className="flex-1 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 px-3 py-2 text-xs font-bold disabled:opacity-50"
+                  >
+                    {checkingSignOutSync ? "Checking Sync..." : "🔄 Retry Sync Check"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => executeSignOut()}
+                    className="flex-1 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 px-3 py-2 text-xs font-bold"
+                  >
+                    Sign Out &amp; Discard
+                  </button>
+                </div>
               </div>
             </div>
           </div>

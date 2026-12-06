@@ -7,6 +7,7 @@ import {
   persistentMultipleTabManager,
   terminate,
   clearIndexedDbPersistence,
+  waitForPendingWrites,
 } from "firebase/firestore";
 
 const apiKey = import.meta.env.VITE_FIREBASE_API_KEY || "";
@@ -82,6 +83,33 @@ export function buildGoogleProvider(loginHint = "") {
   if (loginHint) params.login_hint = loginHint;
   provider.setCustomParameters(params);
   return provider;
+}
+
+/**
+ * Checks whether all local Firestore writes have synced to the cloud before signing out.
+ * Prevents wiping unsynced offline match data when a device has no Wi-Fi/cellular signal.
+ */
+export async function checkPendingCloudSync(timeoutMs = 3000) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return { synced: false, reason: "offline" };
+  }
+  if (!db) return { synced: true };
+  try {
+    let timerId = null;
+    const result = await Promise.race([
+      waitForPendingWrites(db).then(() => ({ synced: true })),
+      new Promise((resolve) => {
+        timerId = setTimeout(
+          () => resolve({ synced: false, reason: "pending_writes" }),
+          timeoutMs
+        );
+      }),
+    ]);
+    if (timerId) clearTimeout(timerId);
+    return result;
+  } catch {
+    return { synced: false, reason: "pending_writes" };
+  }
 }
 
 /**

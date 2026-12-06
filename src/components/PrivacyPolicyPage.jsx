@@ -196,13 +196,15 @@ export default function PrivacyPolicyPage({
                 via HTTPS (TLS) and encrypted at rest by Google Cloud Firestore.
               </li>
               <li>
-                <strong>Shared Sideline Device Cache Wipe:</strong> Because
-                coaches and managers track matches on outdoor soccer fields
-                without Wi-Fi, offline caching is enabled during sessions.
-                Whenever a user clicks <strong>Sign Out</strong>, the app
-                automatically clears the local offline Firestore IndexedDB cache
-                and local match drafts so student rosters do not linger on
-                shared school iPads or Chromebooks.
+                <strong>Shared Sideline Device Cache Wipe (with Sync Guard):</strong>{" "}
+                Because coaches and managers track matches on outdoor soccer
+                fields without Wi-Fi, offline caching is enabled during
+                sessions. When a user clicks <strong>Sign Out</strong>, the app
+                first verifies that all match stats have synced to the cloud
+                (warning the user if the device is still offline so game stats
+                are never lost) and then automatically clears the local offline
+                Firestore IndexedDB cache and local match drafts so student
+                rosters do not linger on shared school iPads or Chromebooks.
               </li>
             </ul>
           </section>

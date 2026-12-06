@@ -100,6 +100,10 @@ export function subscribeSyncStatus(callback) {
   return () => syncListeners.delete(callback);
 }
 
+export function getSyncStatusSnapshot() {
+  return { ...syncState };
+}
+
 function markWriteStart() {
   syncState = { ...syncState, pendingWrites: syncState.pendingWrites + 1 };
   notifySync();
