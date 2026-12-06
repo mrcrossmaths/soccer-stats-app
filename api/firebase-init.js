@@ -1,17 +1,34 @@
 export default function handler(req, res) {
   const apiKey = process.env.VITE_FIREBASE_API_KEY || "";
   const projectId = process.env.VITE_FIREBASE_PROJECT_ID || "";
-  const host = req.headers["x-forwarded-host"] || req.headers.host || "";
+  const storageBucket =
+    process.env.VITE_FIREBASE_STORAGE_BUCKET ||
+    (projectId ? `${projectId}.firebasestorage.app` : "");
+  const messagingSenderId = process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "";
+  const appId = process.env.VITE_FIREBASE_APP_ID || "";
+
+  const forwardedHost = String(
+    req.headers["x-forwarded-host"] || req.headers.host || ""
+  )
+    .split(",")[0]
+    .trim()
+    .replace(/:\d+$/, "");
+
+  const authDomain =
+    forwardedHost ||
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.VITE_FIREBASE_AUTH_DOMAIN ||
+    (projectId ? `${projectId}.firebaseapp.com` : "");
 
   res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Cache-Control", "no-store, max-age=0");
 
   return res.status(200).json({
     apiKey,
-    authDomain: host || process.env.VITE_FIREBASE_AUTH_DOMAIN || `${projectId}.firebaseapp.com`,
+    authDomain,
     projectId,
-    storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET || `${projectId}.firebasestorage.app`,
-    messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "",
-    appId: process.env.VITE_FIREBASE_APP_ID || "",
+    storageBucket,
+    messagingSenderId,
+    appId,
   });
 }

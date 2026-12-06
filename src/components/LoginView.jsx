@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { signInWithPopup, signOut } from "firebase/auth";
+import { signInWithPopup, signInWithRedirect, signOut } from "firebase/auth";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { auth, buildGoogleProvider, db } from "../lib/firebase";
 import {
@@ -38,8 +38,20 @@ function GoogleIcon() {
   );
 }
 
+export const PENDING_INVITE_STORAGE_KEY = "district_soccer_pending_invite_v1";
+
+function shouldPreferRedirectAuth() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return (
+    /FxiOS|CriOS|EdgiOS|GSA|FBAN|FBAV|Instagram/i.test(ua) ||
+    Boolean(window.navigator?.standalone)
+  );
+}
+
 export default function LoginView({
   initialInviteCode = "",
+  externalAuthError = "",
   leagueName = "District Soccer League",
   onDemoSignIn,
   onManagerCodeSignIn,
@@ -54,8 +66,12 @@ export default function LoginView({
   const [managerName, setManagerName] = useState("");
 
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState(externalAuthError || "");
   const [statusMsg, setStatusMsg] = useState("");
+
+  useEffect(() => {
+    if (externalAuthError) setErrorMsg(externalAuthError);
+  }, [externalAuthError]);
 
   const demoAccounts = isDemoMode ? getDemoAccounts() : [];
 
@@ -95,15 +111,29 @@ export default function LoginView({
     }
   }
 
-  async function handleGoogleSignIn() {
+  async function handleGoogleSignIn(forceRedirect = false) {
     if (isDemoMode) {
       setErrorMsg("Firebase is not configured yet. Choose one of the Demo accounts below to explore.");
       return;
     }
     setErrorMsg("");
     setLoading(true);
+    const provider = buildGoogleProvider();
+
+    if (forceRedirect || shouldPreferRedirectAuth()) {
+      try {
+        localStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+        await signInWithRedirect(auth, provider);
+        return;
+      } catch (err) {
+        setErrorMsg(err.message || "Google sign-in redirect failed.");
+        setLoading(false);
+        return;
+      }
+    }
+
     try {
-      const cred = await signInWithPopup(auth, buildGoogleProvider());
+      const cred = await signInWithPopup(auth, provider);
       const user = cred.user;
       const email = (user.email || "").toLowerCase();
       const userSnap = await getDoc(doc(db, "users", user.uid));
@@ -132,7 +162,26 @@ export default function LoginView({
         setErrorMsg("Your account is currently inactive. Contact the League Admin.");
       }
     } catch (err) {
-      if (err.code !== "auth/popup-closed-by-user") {
+      if (err.code === "auth/popup-closed-by-user") {
+        setLoading(false);
+        return;
+      }
+      const fallbackCodes = [
+        "auth/popup-blocked",
+        "auth/internal-error",
+        "auth/operation-not-supported-in-this-environment",
+        "auth/web-storage-unsupported",
+        "auth/cancelled-popup-request",
+      ];
+      if (fallbackCodes.includes(err.code)) {
+        try {
+          localStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectErr) {
+          setErrorMsg(redirectErr.message || "Google sign-in failed.");
+        }
+      } else {
         setErrorMsg(err.message || "Google sign-in failed.");
       }
     } finally {
@@ -140,7 +189,7 @@ export default function LoginView({
     }
   }
 
-  async function handleRedeemInviteWithGoogle() {
+  async function handleRedeemInviteWithGoogle(forceRedirect = false) {
     if (!inviteData) return;
     setErrorMsg("");
     setLoading(true);
@@ -154,7 +203,14 @@ export default function LoginView({
         return;
       }
 
-      const cred = await signInWithPopup(auth, buildGoogleProvider(inviteData.email || ""));
+      const provider = buildGoogleProvider(inviteData.email || "");
+      if (forceRedirect || shouldPreferRedirectAuth()) {
+        localStorage.setItem(PENDING_INVITE_STORAGE_KEY, inviteData.code);
+        await signInWithRedirect(auth, provider);
+        return;
+      }
+
+      const cred = await signInWithPopup(auth, provider);
       const user = cred.user;
       const email = (user.email || "").toLowerCase();
       if (inviteData.email && inviteData.email.toLowerCase() !== email) {
@@ -163,9 +219,29 @@ export default function LoginView({
         return;
       }
       await redeemInvite(inviteData.code, user.uid, email, user.displayName || email.split("@")[0]);
+      localStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
       onClearInvite?.();
     } catch (err) {
-      if (err.code !== "auth/popup-closed-by-user") {
+      if (err.code === "auth/popup-closed-by-user") {
+        setLoading(false);
+        return;
+      }
+      const fallbackCodes = [
+        "auth/popup-blocked",
+        "auth/internal-error",
+        "auth/operation-not-supported-in-this-environment",
+        "auth/web-storage-unsupported",
+        "auth/cancelled-popup-request",
+      ];
+      if (fallbackCodes.includes(err.code)) {
+        try {
+          localStorage.setItem(PENDING_INVITE_STORAGE_KEY, inviteData.code);
+          await signInWithRedirect(auth, buildGoogleProvider(inviteData.email || ""));
+          return;
+        } catch (redirectErr) {
+          setErrorMsg(redirectErr.message || "Could not redeem invite.");
+        }
+      } else {
         setErrorMsg(err.message || "Could not redeem invite.");
       }
     } finally {
@@ -266,11 +342,19 @@ export default function LoginView({
                   <button
                     type="button"
                     disabled={loading}
-                    onClick={handleGoogleSignIn}
+                    onClick={() => handleGoogleSignIn(false)}
                     className="w-full flex items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 shadow-xs hover:bg-slate-50 active:scale-[0.99] transition disabled:opacity-60"
                   >
                     <GoogleIcon />
                     {loading ? "Signing in..." : "Sign in with Google"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleGoogleSignIn(true)}
+                    className="w-full text-center text-xs font-semibold text-slate-500 hover:text-emerald-800 underline"
+                  >
+                    Popup blocked or district SSO? Use full-page Google Sign-In →
                   </button>
 
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -470,7 +554,7 @@ export default function LoginView({
                   <button
                     type="button"
                     disabled={loading}
-                    onClick={handleRedeemInviteWithGoogle}
+                    onClick={() => handleRedeemInviteWithGoogle(false)}
                     className="w-full flex items-center justify-center gap-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-3 text-sm transition disabled:opacity-50"
                   >
                     {!isDemoMode && <GoogleIcon />}
@@ -480,6 +564,16 @@ export default function LoginView({
                       ? "Activate Invited Account (Demo)"
                       : "Continue with Google to Activate"}
                   </button>
+                  {!isDemoMode && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => handleRedeemInviteWithGoogle(true)}
+                      className="w-full text-center text-xs font-semibold text-slate-500 hover:text-emerald-800 underline"
+                    >
+                      Opened from email app or district SSO? Use full-page Google Sign-In →
+                    </button>
+                  )}
                 </div>
               )}
             </div>

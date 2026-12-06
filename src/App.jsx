@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { onAuthStateChanged, signOut } from "firebase/auth";
-import { doc, onSnapshot } from "firebase/firestore";
+import { getRedirectResult, onAuthStateChanged, signOut } from "firebase/auth";
+import { doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
 import { auth, db } from "./lib/firebase";
 import {
   isDemoMode,
+  redeemInvite,
   subscribeCustomFormations,
   subscribeLeague,
   subscribeMatches,
@@ -13,12 +14,13 @@ import {
 import {
   ADMIN_BLACK,
   DEFAULT_LEAGUE_GREEN,
+  SUPER_ADMIN_EMAILS,
   buildHeaderTheme,
   formatDivisionLabel,
 } from "./lib/constants";
 
 import OfflineSyncBadge from "./components/OfflineSyncBadge";
-import LoginView from "./components/LoginView";
+import LoginView, { PENDING_INVITE_STORAGE_KEY } from "./components/LoginView";
 import PublicStandingsPage from "./components/PublicStandingsPage";
 import TeamStatsPage from "./components/TeamStatsPage";
 import RecordsPage from "./components/RecordsPage";
@@ -44,6 +46,7 @@ export default function App() {
     }
   });
   const [authLoading, setAuthLoading] = useState(!isDemoMode);
+  const [authRedirectError, setAuthRedirectError] = useState("");
 
   // League Data
   const [league, setLeague] = useState(null);
@@ -87,9 +90,69 @@ export default function App() {
     }
   }, []);
 
-  // Firebase Auth listener (live mode)
+  // Firebase Auth listener + Redirect result handler (completes invite redemption or admin bootstrap after redirect!)
   useEffect(() => {
     if (isDemoMode || !auth) return;
+
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (!result?.user) return;
+        const fbUser = result.user;
+        const email = (fbUser.email || "").toLowerCase();
+        const pendingCode = localStorage.getItem(PENDING_INVITE_STORAGE_KEY) || "";
+
+        if (pendingCode) {
+          try {
+            await redeemInvite(
+              pendingCode,
+              fbUser.uid,
+              email,
+              fbUser.displayName || email.split("@")[0]
+            );
+            localStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+            setInitialInviteCode("");
+          } catch (err) {
+            localStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+            await signOut(auth);
+            setAuthRedirectError(err?.message || "Could not redeem invite after Google Sign-In.");
+            setPublicTab("login");
+          }
+          return;
+        }
+
+        const userSnap = await getDoc(doc(db, "users", fbUser.uid));
+        if (!userSnap.exists()) {
+          if (SUPER_ADMIN_EMAILS.includes(email)) {
+            await setDoc(doc(db, "users", fbUser.uid), {
+              name: fbUser.displayName || "League Admin",
+              email,
+              role: "admin",
+              schoolId: "",
+              schoolName: "",
+              divisions: ["boys", "girls"],
+              active: true,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            });
+          } else {
+            await signOut(auth);
+            setAuthRedirectError(
+              "No active coach or manager account found for that Google email. Ask your League Admin or Coach for an invite link."
+            );
+            setPublicTab("login");
+          }
+        }
+      })
+      .catch((err) => {
+        localStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+        if (err?.code && err.code !== "auth/popup-closed-by-user") {
+          setAuthRedirectError(
+            "Google Sign-In could not finish in this browser view. If you opened this link inside Gmail/Mail, tap 'Open in Safari / Chrome' and try again."
+          );
+          setPublicTab("login");
+        }
+      });
+
     return onAuthStateChanged(auth, (fbUser) => {
       setFirebaseUser(fbUser);
       if (!fbUser) {
@@ -581,6 +644,7 @@ export default function App() {
             {publicTab === "login" && (
               <LoginView
                 initialInviteCode={initialInviteCode}
+                externalAuthError={authRedirectError}
                 leagueName={league?.leagueName}
                 onDemoSignIn={handleDemoOrCodeSignIn}
                 onManagerCodeSignIn={handleDemoOrCodeSignIn}
