@@ -13,7 +13,7 @@ import {
   signInWithManagerAccessCode,
   verifyInvite,
 } from "../lib/dataStore";
-import { SUPER_ADMIN_EMAILS } from "../lib/constants";
+import { SUPER_ADMIN_EMAIL } from "../lib/constants";
 
 function GoogleIcon() {
   return (
@@ -57,6 +57,7 @@ export default function LoginView({
   onManagerCodeSignIn,
   onClearInvite,
   onOpenPrivacy,
+  onOpenAdminLogin,
 }) {
   const [mode, setMode] = useState(initialInviteCode ? "invite" : "signin");
   const [inviteCode, setInviteCode] = useState(initialInviteCode.trim().toUpperCase());
@@ -140,7 +141,10 @@ export default function LoginView({
       const userSnap = await getDoc(doc(db, "users", user.uid));
 
       if (!userSnap.exists()) {
-        if (SUPER_ADMIN_EMAILS.includes(email)) {
+        const isGoogle = Boolean(
+          user.providerData?.some((p) => p?.providerId === "google.com")
+        );
+        if (email === SUPER_ADMIN_EMAIL && user.emailVerified && isGoogle) {
           await setDoc(doc(db, "users", user.uid), {
             name: user.displayName || "League Admin",
             email,
@@ -580,8 +584,8 @@ export default function LoginView({
             </div>
           )}
 
-          {onOpenPrivacy && (
-            <div className="pt-4 border-t border-slate-100 text-center">
+          <div className="pt-4 border-t border-slate-100 flex flex-col items-center gap-2 text-center">
+            {onOpenPrivacy && (
               <button
                 type="button"
                 onClick={onOpenPrivacy}
@@ -589,8 +593,27 @@ export default function LoginView({
               >
                 🔒 Student Data &amp; Privacy Policy
               </button>
-            </div>
-          )}
+            )}
+            <a
+              href="/admin"
+              onClick={(e) => {
+                if (
+                  onOpenAdminLogin &&
+                  !e.metaKey &&
+                  !e.ctrlKey &&
+                  !e.shiftKey &&
+                  !e.altKey &&
+                  e.button === 0
+                ) {
+                  e.preventDefault();
+                  onOpenAdminLogin();
+                }
+              }}
+              className="text-[11px] font-medium text-slate-400 hover:text-slate-600 hover:underline transition"
+            >
+              Super Admin Login
+            </a>
+          </div>
         </div>
       </div>
     </div>

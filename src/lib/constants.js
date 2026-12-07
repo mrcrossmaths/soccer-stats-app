@@ -1,8 +1,10 @@
 export const DEFAULT_LEAGUE_GREEN = "#14532d";
 export const ADMIN_BLACK = "#111827";
 
+export const SUPER_ADMIN_EMAIL = "ddprophoto@gmail.com";
+
 export const SUPER_ADMIN_EMAILS = (
-  import.meta.env.VITE_SUPER_ADMIN_EMAILS || "ddprophoto@gmail.com"
+  import.meta.env.VITE_SUPER_ADMIN_EMAILS || SUPER_ADMIN_EMAIL
 )
   .split(",")
   .map((e) => e.trim().toLowerCase())

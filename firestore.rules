@@ -39,7 +39,7 @@ rules_version = '2';
 // Fields:
 //   - name: string (required, 1..120 chars)
 //   - email: string (required on create; "" for access-code sessions, valid email <= 254 chars otherwise, immutable)
-//   - role: string (required, enum: "admin" | "coach" | "manager"; ONLY verified Super Admin ddprophoto@gmail.com may hold "admin")
+//   - role: string (required, enum: "admin" | "coach" | "manager"; ONLY Google-authenticated, verified Super Admin ddprophoto@gmail.com may hold "admin")
 //   - schoolId: string (optional, 0..128 chars; "" for admin)
 //   - schoolName: string (optional, 0..150 chars; "" for admin)
 //   - divisions: list<string> (required, 1..2 unique items from ["boys", "girls"])
@@ -194,6 +194,14 @@ service cloud.firestore {
         request.auth.token.email_verified == true;
     }
 
+    function isGoogleProvider() {
+      return isAuthenticated() &&
+        ("firebase" in request.auth.token) &&
+        request.auth.token.firebase is map &&
+        ("sign_in_provider" in request.auth.token.firebase) &&
+        request.auth.token.firebase.sign_in_provider == "google.com";
+    }
+
     function isSuperAdminTargetEmail(email) {
       return email is string &&
         email.lower() == "ddprophoto@gmail.com";
@@ -201,6 +209,7 @@ service cloud.firestore {
 
     function isSuperAdminEmail() {
       return isEmailVerified() &&
+        isGoogleProvider() &&
         isSuperAdminTargetEmail(authEmail());
     }
 
@@ -220,7 +229,7 @@ service cloud.firestore {
       return get(userDocPath(request.auth.uid)).data;
     }
 
-    // Single Super Admin enforcement: ONLY verified ddprophoto@gmail.com with an active admin doc
+    // Single Super Admin enforcement: ONLY Google-authenticated, verified ddprophoto@gmail.com with an active admin doc
     function isActiveAdmin() {
       return isSuperAdminEmail() &&
         userDocExists() &&

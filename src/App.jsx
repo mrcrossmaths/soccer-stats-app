@@ -16,13 +16,16 @@ import {
 import {
   ADMIN_BLACK,
   DEFAULT_LEAGUE_GREEN,
-  SUPER_ADMIN_EMAILS,
   buildHeaderTheme,
   formatDivisionLabel,
 } from "./lib/constants";
 
 import OfflineSyncBadge from "./components/OfflineSyncBadge";
 import LoginView, { PENDING_INVITE_STORAGE_KEY } from "./components/LoginView";
+import AdminLoginPage, {
+  ADMIN_REDIRECT_STORAGE_KEY,
+  isAuthorizedSuperAdminUser,
+} from "./components/AdminLoginPage";
 import PublicStandingsPage from "./components/PublicStandingsPage";
 import TeamStatsPage from "./components/TeamStatsPage";
 import RecordsPage from "./components/RecordsPage";
@@ -44,6 +47,12 @@ function parsePrivacyRoute() {
   }
   const params = new URLSearchParams(window.location.search);
   return params.has("privacy");
+}
+
+function parseAdminRoute() {
+  if (typeof window === "undefined") return false;
+  const pathname = window.location.pathname || "/";
+  return pathname === "/admin" || pathname.startsWith("/admin/");
 }
 
 export default function App() {
@@ -92,6 +101,8 @@ export default function App() {
 
   // Modals & Mobile Drawer
   const [privacyView, setPrivacyView] = useState(() => parsePrivacyRoute());
+  const [adminView, setAdminView] = useState(() => parseAdminRoute());
+  const [adminAuthError, setAdminAuthError] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [liveMatchUnfinished, setLiveMatchUnfinished] = useState(false);
@@ -99,14 +110,18 @@ export default function App() {
   const [signOutSyncWarning, setSignOutSyncWarning] = useState(null); // null | { reason: "offline" | "pending_writes" }
   const [checkingSignOutSync, setCheckingSignOutSync] = useState(false);
 
-  // Sync /privacy route with browser back/forward navigation
+  // Sync /privacy and /admin routes with browser back/forward navigation
   useEffect(() => {
-    const onPopState = () => setPrivacyView(parsePrivacyRoute());
+    const onPopState = () => {
+      setPrivacyView(parsePrivacyRoute());
+      setAdminView(parseAdminRoute());
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
   function openPrivacyPage() {
+    setAdminView(false);
     setPrivacyView(true);
     setMobileMenuOpen(false);
     try {
@@ -121,6 +136,32 @@ export default function App() {
     setPrivacyView(false);
     try {
       window.history.pushState({}, "", "/");
+    } catch {
+      // ignore
+    }
+  }
+
+  function openAdminLogin() {
+    setAdminAuthError("");
+    setPrivacyView(false);
+    setAdminView(true);
+    setMobileMenuOpen(false);
+    try {
+      window.history.pushState({}, "", "/admin");
+    } catch {
+      // ignore
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function exitAdminLogin(openAdminTab = false) {
+    setAdminView(false);
+    setAdminAuthError("");
+    if (openAdminTab) {
+      setStaffTab("admin");
+    }
+    try {
+      window.history.replaceState({}, "", "/");
     } catch {
       // ignore
     }
@@ -142,6 +183,55 @@ export default function App() {
         if (!result?.user) return;
         const fbUser = result.user;
         const email = (fbUser.email || "").toLowerCase();
+        const isAdminRedirect =
+          localStorage.getItem(ADMIN_REDIRECT_STORAGE_KEY) === "1" ||
+          parseAdminRoute();
+        localStorage.removeItem(ADMIN_REDIRECT_STORAGE_KEY);
+
+        if (isAdminRedirect) {
+          if (!isAuthorizedSuperAdminUser(fbUser)) {
+            const attemptedEmail = (fbUser.email || "").trim();
+            await signOut(auth);
+            setAdminAuthError(
+              attemptedEmail
+                ? `Access denied for ${attemptedEmail}. Only the authorized Super Admin Google account is permitted here. You have been signed out.`
+                : "Access denied. Only the authorized Super Admin Google account is permitted here. You have been signed out."
+            );
+            setAdminView(true);
+            return;
+          }
+          const userSnap = await getDoc(doc(db, "users", fbUser.uid));
+          if (!userSnap.exists()) {
+            await setDoc(doc(db, "users", fbUser.uid), {
+              name: fbUser.displayName || "League Admin",
+              email,
+              role: "admin",
+              schoolId: "",
+              schoolName: "",
+              divisions: ["boys", "girls"],
+              active: true,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            });
+          } else if (userSnap.data().active === false) {
+            await signOut(auth);
+            setAdminAuthError(
+              "Your Super Admin account is currently marked inactive."
+            );
+            setAdminView(true);
+            return;
+          }
+          setAdminView(false);
+          setAdminAuthError("");
+          setStaffTab("admin");
+          try {
+            window.history.replaceState({}, "", "/");
+          } catch {
+            // ignore
+          }
+          return;
+        }
+
         const pendingCode = localStorage.getItem(PENDING_INVITE_STORAGE_KEY) || "";
 
         if (pendingCode) {
@@ -165,7 +255,7 @@ export default function App() {
 
         const userSnap = await getDoc(doc(db, "users", fbUser.uid));
         if (!userSnap.exists()) {
-          if (SUPER_ADMIN_EMAILS.includes(email)) {
+          if (isAuthorizedSuperAdminUser(fbUser)) {
             await setDoc(doc(db, "users", fbUser.uid), {
               name: fbUser.displayName || "League Admin",
               email,
@@ -187,12 +277,21 @@ export default function App() {
         }
       })
       .catch((err) => {
+        const wasAdminRedirect =
+          localStorage.getItem(ADMIN_REDIRECT_STORAGE_KEY) === "1" ||
+          parseAdminRoute();
         localStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+        localStorage.removeItem(ADMIN_REDIRECT_STORAGE_KEY);
         if (err?.code && err.code !== "auth/popup-closed-by-user") {
-          setAuthRedirectError(
-            "Google Sign-In could not finish in this browser view. If you opened this link inside Gmail/Mail, tap 'Open in Safari / Chrome' and try again."
-          );
-          setPublicTab("login");
+          const msg =
+            "Google Sign-In could not finish in this browser view. If you opened this link inside Gmail/Mail, tap 'Open in Safari / Chrome' and try again.";
+          if (wasAdminRedirect) {
+            setAdminAuthError(msg);
+            setAdminView(true);
+          } else {
+            setAuthRedirectError(msg);
+            setPublicTab("login");
+          }
         }
       });
 
@@ -241,6 +340,20 @@ export default function App() {
   const isAdmin = role === "admin";
   const isCoach = role === "coach";
   const isManager = role === "manager";
+
+  // If already signed in as verified Super Admin and visiting /admin, land directly in League Admin
+  useEffect(() => {
+    if (adminView && isSignedIn && isAdmin) {
+      setAdminView(false);
+      setAdminAuthError("");
+      setStaffTab("admin");
+      try {
+        window.history.replaceState({}, "", "/");
+      } catch {
+        // ignore
+      }
+    }
+  }, [adminView, isSignedIn, isAdmin]);
 
   const allowedDivisions = useMemo(() => {
     if (!userProfile) return ["boys", "girls"];
@@ -439,6 +552,23 @@ export default function App() {
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 font-semibold">
         Loading District Soccer Stats...
       </div>
+    );
+  }
+
+  if (adminView) {
+    return (
+      <AdminLoginPage
+        leagueName={league?.leagueName || "District Soccer League"}
+        externalAuthError={adminAuthError}
+        currentUserProfile={userProfile}
+        onAdminAuthenticated={() => exitAdminLogin(true)}
+        onDemoAdminSignIn={(acc) => {
+          handleDemoOrCodeSignIn(acc);
+          exitAdminLogin(true);
+        }}
+        onBackToApp={() => exitAdminLogin(false)}
+        onOpenPrivacy={openPrivacyPage}
+      />
     );
   }
 
@@ -738,6 +868,7 @@ export default function App() {
                 onManagerCodeSignIn={handleDemoOrCodeSignIn}
                 onClearInvite={() => setInitialInviteCode("")}
                 onOpenPrivacy={openPrivacyPage}
+                onOpenAdminLogin={openAdminLogin}
               />
             )}
           </>
